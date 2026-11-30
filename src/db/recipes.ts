@@ -1,0 +1,135 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+
+import { nutrients, type NutrientValues } from '../nutrition';
+import { runDatabaseOperation } from './operations';
+
+export type RecipeSummary = {
+  id: string;
+  name: string;
+  servings: number;
+};
+
+export type IngredientInput = NutrientValues & {
+  id?: string;
+  name: string;
+  quantity_text: string;
+  quantity: number;
+  unit: string;
+  brand: string | null;
+  preparation: string | null;
+};
+
+type RecipeFields = {
+  name: string;
+  servings: number;
+  cooked_weight_g: number | null;
+};
+
+export type RecipeInput = RecipeFields & { ingredients: IngredientInput[]; instructions: string[] };
+export type Recipe = RecipeFields & {
+  id: string;
+  ingredients: (IngredientInput & { id: string })[];
+  instructions: { position: number; body: string }[];
+};
+
+export function listRecipes(database: SQLiteDatabase, search = '') {
+  const term = search.trim().replace(/[\\%_]/g, character => `\\${character}`);
+  return runDatabaseOperation(database, () => database.getAllAsync<RecipeSummary>(
+    "SELECT id, name, servings FROM recipes WHERE name LIKE ? ESCAPE '\\' ORDER BY name COLLATE NOCASE, id",
+    `%${term}%`,
+  ));
+}
+
+export function getRecipe(database: SQLiteDatabase, id: string) {
+  return runDatabaseOperation(database, async (): Promise<Recipe | null> => {
+    const recipe = await database.getFirstAsync<RecipeFields & { id: string }>(
+      'SELECT id, name, servings, cooked_weight_g FROM recipes WHERE id = ?',
+      id,
+    );
+    if (!recipe) return null;
+
+    const ingredients = await database.getAllAsync<Recipe['ingredients'][number]>(
+      `SELECT id, name, quantity_text, quantity, unit, brand, preparation, kcal, protein_g,
+              fiber_g, fat_g, carbs_g
+       FROM recipe_ingredients WHERE recipe_id = ? ORDER BY position`,
+      id,
+    );
+    const instructions = await database.getAllAsync<Recipe['instructions'][number]>(
+      'SELECT position, body FROM instructions WHERE recipe_id = ? ORDER BY position',
+      id,
+    );
+    return { ...recipe, ingredients, instructions };
+  });
+}
+
+function requirePositive(value: number) {
+  if (!Number.isFinite(value) || value <= 0) throw new Error('Expected a positive amount.');
+}
+
+export function saveRecipe(database: SQLiteDatabase, recipe: RecipeInput, id?: string) {
+  return runDatabaseOperation(database, async () => {
+    requirePositive(recipe.servings);
+    if (recipe.cooked_weight_g !== null) requirePositive(recipe.cooked_weight_g);
+    if (!recipe.ingredients.length) throw new Error('A recipe needs an ingredient.');
+    for (const ingredient of recipe.ingredients) {
+      requirePositive(ingredient.quantity);
+      for (const { key } of nutrients) {
+        const value = ingredient[key];
+        if (value !== null && (!Number.isFinite(value) || value < 0)) {
+          throw new Error('Nutrient amounts must be non-negative and finite.');
+        }
+      }
+    }
+
+    let recipeId = id;
+    const now = new Date().toISOString();
+    await database.withTransactionAsync(async () => {
+      const fields = [recipe.name.trim(), recipe.servings, recipe.cooked_weight_g, now];
+      if (recipeId === undefined) {
+        const inserted = await database.getFirstAsync<{ id: string }>(
+          `INSERT INTO recipes (id, name, servings, cooked_weight_g, updated_at, created_at)
+           VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?) RETURNING id`,
+          ...fields, now,
+        );
+        if (!inserted) throw new Error('Recipe could not be created.');
+        recipeId = inserted.id;
+      } else {
+        const updated = await database.runAsync(
+          'UPDATE recipes SET name = ?, servings = ?, cooked_weight_g = ?, updated_at = ? WHERE id = ?',
+          ...fields, recipeId,
+        );
+        if (!updated.changes) throw new Error('Recipe no longer exists.');
+        await database.runAsync('DELETE FROM recipe_ingredients WHERE recipe_id = ?', recipeId);
+        await database.runAsync('DELETE FROM instructions WHERE recipe_id = ?', recipeId);
+      }
+
+      for (const [index, body] of recipe.instructions.entries()) {
+        const instruction = body.trim();
+        if (!instruction) throw new Error('Instruction text is required.');
+        await database.runAsync(
+          'INSERT INTO instructions (recipe_id, position, body) VALUES (?, ?, ?)',
+          recipeId, index + 1, instruction,
+        );
+      }
+
+      for (const [position, ingredient] of recipe.ingredients.entries()) {
+        await database.runAsync(
+          `INSERT INTO recipe_ingredients
+             (id, recipe_id, position, name, quantity_text, quantity, unit, brand, preparation,
+              kcal, protein_g, fiber_g, fat_g, carbs_g)
+           VALUES (coalesce(?, lower(hex(randomblob(16)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ingredient.id ?? null, recipeId, position, ingredient.name.trim(),
+          ingredient.quantity_text, ingredient.quantity, ingredient.unit.trim(),
+          ingredient.brand, ingredient.preparation, ingredient.kcal, ingredient.protein_g,
+          ingredient.fiber_g, ingredient.fat_g, ingredient.carbs_g,
+        );
+      }
+    });
+    if (recipeId === undefined) throw new Error('Recipe could not be saved.');
+    return recipeId;
+  });
+}
+
+export function deleteRecipe(database: SQLiteDatabase, id: string) {
+  return runDatabaseOperation(database, () => database.runAsync('DELETE FROM recipes WHERE id = ?', id));
+}
