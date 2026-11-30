@@ -7,9 +7,12 @@ import { Action, EntryScreen, FormError, StorageStatus, entryStyles } from '../.
 import { useDatabase } from '../../db/databaseContext';
 import { deleteRecipe, getRecipe } from '../../db/recipes';
 import { useStorageQuery } from '../../db/useStorageQuery';
+import { useLocalDay } from '../../hooks/useLocalDay';
+import { MealUndo } from '../../meals/MealUndo';
 import { calculateBatchNutrition, formatNumber } from '../../nutrition';
 
 export default function RecipeDetail() {
+  const today = useLocalDay();
   const { id } = useLocalSearchParams<{ id: string }>();
   const database = useDatabase();
   const { result, retry } = useStorageQuery(useCallback((connection: SQLiteDatabase) => getRecipe(connection, id), [id]));
@@ -45,6 +48,7 @@ export default function RecipeDetail() {
   return (
     <EntryScreen>
       <Stack.Screen options={{ title: 'Recipe' }} />
+      <MealUndo />
       {result.status !== 'ready' && <StorageStatus status={result.status} retry={retry} />}
       {result.status === 'ready' && !recipe && <Text style={entryStyles.body}>This recipe couldn’t be found.</Text>}
       {recipe && (
@@ -90,7 +94,8 @@ export default function RecipeDetail() {
               ))}
             </View>
           )}
-          <Action label="Edit recipe" disabled={deleting} href={{ pathname: '/recipes/[id]/edit', params: { id } }} />
+          <Action label="Log meal" disabled={deleting} href={{ pathname: '/meals/new', params: { recipeId: id, day: today } }} />
+          <Action label="Edit recipe" tone="secondary" disabled={deleting} href={{ pathname: '/recipes/[id]/edit', params: { id } }} />
           <Action label={deleting ? 'Deleting…' : 'Delete recipe'} tone="destructive" onPress={confirmDelete} disabled={deleting} />
           {deleteError && <FormError>Couldn’t delete the recipe. Try again.</FormError>}
         </>

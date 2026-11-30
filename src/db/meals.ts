@@ -1,0 +1,140 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+
+import { isDayKey } from '../meals/calendar';
+import { portionNutrition, snapshotRecipe, type MealSnapshot, type Portion } from '../meals/nutrition';
+import { nutrients, type NutrientKey, type NutrientValues } from '../nutrition';
+import { runDatabaseOperation } from './operations';
+import type { RecipeSummary } from './recipes';
+
+export type Meal = {
+  id: string;
+  day: string;
+  portion: Portion;
+  snapshot: MealSnapshot;
+};
+
+type MealRow = {
+  id: string;
+  local_date: string;
+  portion_amount: number;
+  portion_unit: Portion['unit'];
+  recipe_name_snapshot: string;
+  batch_servings_snapshot: number;
+  batch_weight_g_snapshot: number | null;
+} & Record<`batch_${NutrientKey}_snapshot`, number | null>
+  & Record<'kcal_complete' | 'protein_complete' | 'fiber_complete' | 'fat_complete' | 'carbs_complete', number>;
+
+const completionColumns = {
+  kcal: 'kcal_complete',
+  protein_g: 'protein_complete',
+  fiber_g: 'fiber_complete',
+  fat_g: 'fat_complete',
+  carbs_g: 'carbs_complete',
+} as const;
+
+function readPortion(row: MealRow): Meal {
+  return {
+    id: row.id,
+    day: row.local_date,
+    portion: { amount: row.portion_amount, unit: row.portion_unit },
+    snapshot: {
+      name: row.recipe_name_snapshot,
+      servings: row.batch_servings_snapshot,
+      cookedWeight: row.batch_weight_g_snapshot,
+      batch: nutrients.map(nutrient => ({
+        ...nutrient,
+        total: row[`batch_${nutrient.key}_snapshot`],
+        complete: row[completionColumns[nutrient.key]] === 1,
+      })),
+    },
+  };
+}
+
+export function listMealsForDay(database: SQLiteDatabase, day: string) {
+  return runDatabaseOperation(database, async () => {
+    const rows = await database.getAllAsync<MealRow>(
+      'SELECT * FROM meal_logs WHERE local_date = ? ORDER BY created_at DESC, id DESC', day,
+    );
+    return rows.map(readPortion);
+  });
+}
+
+export function listMealDays(database: SQLiteDatabase, month: string) {
+  return runDatabaseOperation(database, async () => {
+    const rows = await database.getAllAsync<{ local_date: string }>(
+      'SELECT local_date FROM meal_logs WHERE local_date BETWEEN ? AND ? GROUP BY local_date ORDER BY local_date',
+      `${month}-01`, `${month}-31`,
+    );
+    return rows.map(row => row.local_date);
+  });
+}
+
+export function listRecentRecipes(database: SQLiteDatabase) {
+  return runDatabaseOperation(database, () => database.getAllAsync<RecipeSummary>(
+    `SELECT recipes.id, recipes.name, recipes.servings
+     FROM recipes JOIN meal_logs ON meal_logs.recipe_id = recipes.id
+     GROUP BY recipes.id ORDER BY MAX(meal_logs.created_at) DESC, recipes.name, recipes.id LIMIT 5`,
+  ));
+}
+
+export function getMeal(database: SQLiteDatabase, id: string) {
+  return runDatabaseOperation(database, async () => {
+    const row = await database.getFirstAsync<MealRow>('SELECT * FROM meal_logs WHERE id = ?', id);
+    return row ? readPortion(row) : null;
+  });
+}
+
+function validateMeal(day: string, snapshot: MealSnapshot, portion: Portion) {
+  if (!isDayKey(day)) throw new Error('A valid local date is required.');
+  if (!portionNutrition(snapshot, portion)) throw new Error('A valid portion is required.');
+}
+
+export function logMeal(database: SQLiteDatabase, recipeId: string, day: string, portion: Portion) {
+  return runDatabaseOperation(database, async () => {
+    let id: string | undefined;
+    await database.withTransactionAsync(async () => {
+      const recipe = await database.getFirstAsync<{ name: string; servings: number; cooked_weight_g: number | null }>(
+        'SELECT name, servings, cooked_weight_g FROM recipes WHERE id = ?', recipeId,
+      );
+      if (!recipe) throw new Error('Recipe no longer exists.');
+      const ingredients = await database.getAllAsync<NutrientValues>(
+        'SELECT kcal, protein_g, fiber_g, fat_g, carbs_g FROM recipe_ingredients WHERE recipe_id = ?', recipeId,
+      );
+      const snapshot = snapshotRecipe({ ...recipe, ingredients });
+      validateMeal(day, snapshot, portion);
+      const now = new Date().toISOString();
+      const inserted = await database.getFirstAsync<{ id: string }>(
+        `INSERT INTO meal_logs (
+           id, recipe_id, local_date, portion_amount, portion_unit, recipe_name_snapshot,
+           batch_servings_snapshot, batch_weight_g_snapshot, batch_kcal_snapshot, batch_protein_g_snapshot,
+           batch_fiber_g_snapshot, batch_fat_g_snapshot, batch_carbs_g_snapshot,
+           kcal_complete, protein_complete, fiber_complete, fat_complete, carbs_complete, created_at, updated_at
+         ) VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         RETURNING id`,
+        recipeId, day, portion.amount, portion.unit, snapshot.name, snapshot.servings, snapshot.cookedWeight,
+        ...snapshot.batch.map(({ total }) => total), ...snapshot.batch.map(({ complete }) => Number(complete)),
+        now, now,
+      );
+      if (!inserted) throw new Error('Meal could not be logged.');
+      id = inserted.id;
+    });
+    if (id === undefined) throw new Error('Meal could not be logged.');
+    return id;
+  });
+}
+
+export function updateMeal(database: SQLiteDatabase, id: string, day: string, portion: Portion) {
+  return runDatabaseOperation(database, async () => {
+    const row = await database.getFirstAsync<MealRow>('SELECT * FROM meal_logs WHERE id = ?', id);
+    if (!row) throw new Error('Meal no longer exists.');
+    validateMeal(day, readPortion(row).snapshot, portion);
+    await database.runAsync(
+      'UPDATE meal_logs SET local_date = ?, portion_amount = ?, portion_unit = ?, updated_at = ? WHERE id = ?',
+      day, portion.amount, portion.unit, new Date().toISOString(), id,
+    );
+  });
+}
+
+export function deleteMeal(database: SQLiteDatabase, id: string) {
+  return runDatabaseOperation(database, () => database.runAsync('DELETE FROM meal_logs WHERE id = ?', id));
+}

@@ -84,7 +84,7 @@ export function Action({ label, tone = 'primary', disabled, href, onPress }: Act
 export function StorageStatus({ status, retry }: { status: 'loading' | 'error' | 'unavailable'; retry?: () => void }) {
   if (status === 'loading') return <ActivityIndicator accessibilityLabel="Loading saved data" color="#205542" />;
   if (status === 'unavailable') {
-    return <Text style={entryStyles.body}>Recipe and goal storage is available in the mobile app.</Text>;
+    return <Text style={entryStyles.body}>Local storage is available in the mobile app.</Text>;
   }
   return (
     <View style={entryStyles.group}>
