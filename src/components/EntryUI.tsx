@@ -68,14 +68,20 @@ type ActionProps = {
 } & ({ href: Href; onPress?: never } | { href?: never; onPress: () => void });
 
 export function Action({ label, tone = 'primary', disabled, href, onPress }: ActionProps) {
+  // Expo Router's Link slot merges style objects, so the Pressable needs a static style.
+  const buttonStyle = StyleSheet.flatten([
+    entryStyles.button,
+    tone === 'secondary' && entryStyles.secondary,
+    tone === 'destructive' && entryStyles.destructive,
+    disabled && entryStyles.disabled,
+  ]);
   const button = (
     <Pressable accessibilityRole={href ? 'link' : 'button'} accessibilityState={{ disabled }} disabled={disabled}
-      onPress={onPress} style={({ pressed }) => [
-        entryStyles.button, tone === 'secondary' && entryStyles.secondary,
-        tone === 'destructive' && entryStyles.destructive, (disabled || pressed) && entryStyles.disabled,
-      ]}>
-      <Text style={[entryStyles.buttonText, tone === 'secondary' && entryStyles.secondaryText,
-        tone === 'destructive' && entryStyles.destructiveText]}>{label}</Text>
+      onPress={onPress} style={buttonStyle}>
+      {({ pressed }) => (
+        <Text style={[entryStyles.buttonText, tone === 'secondary' && entryStyles.secondaryText,
+          tone === 'destructive' && entryStyles.destructiveText, pressed && entryStyles.disabled]}>{label}</Text>
+      )}
     </Pressable>
   );
   return href ? <Link href={href} asChild>{button}</Link> : button;

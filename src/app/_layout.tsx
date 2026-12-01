@@ -7,7 +7,7 @@ export default function RootLayout() {
   return (
     <MealTrackerDatabase>
       <MealUndoProvider>
-        <Stack>
+        <Stack screenOptions={{ headerTransparent: false }}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         </Stack>
       </MealUndoProvider>
