@@ -73,6 +73,7 @@ export function saveRecipe(database: SQLiteDatabase, recipe: RecipeInput, id?: s
     if (!recipe.ingredients.length) throw new Error('A recipe needs an ingredient.');
     for (const ingredient of recipe.ingredients) {
       requirePositive(ingredient.quantity);
+      if (ingredient.kcal == null) throw new Error('Calories are required for each ingredient.');
       for (const { key } of nutrients) {
         const value = ingredient[key];
         if (value !== null && (!Number.isFinite(value) || value < 0)) {

@@ -15,6 +15,10 @@ export const entryStyles = StyleSheet.create({
   muted: { color: '#4e6259', fontSize: 15 },
   error: { color: '#9b2e27', fontSize: 15 },
   card: { backgroundColor: '#fff', borderRadius: 18, padding: 16, gap: 14, borderWidth: 1, borderColor: '#dce4db' },
+  cardLink: { backgroundColor: '#fff', borderRadius: 14, padding: 14, minHeight: 60, borderWidth: 1, borderColor: '#a5b8aa' },
+  cardLinkRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  cardLinkContent: { flex: 1, gap: 4 },
+  cardLinkArrow: { color: '#205542', fontSize: 26, fontWeight: '600' },
   group: { gap: 8 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center' },
   field: { gap: 5 },
@@ -59,6 +63,21 @@ export function Field({ label, error, ...input }: TextInputProps & { label: stri
 
 export function FormError({ children }: { children: string }) {
   return <Text style={entryStyles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{children}</Text>;
+}
+
+export function EntryCardLink({ href, children, hint }: PropsWithChildren<{ href: Href; hint?: string }>) {
+  return (
+    <Link href={href} asChild>
+      <Pressable accessibilityRole="link" accessibilityHint={hint} style={entryStyles.cardLink}>
+        {({ pressed }) => (
+          <View style={[entryStyles.cardLinkRow, pressed && entryStyles.disabled]}>
+            <View style={entryStyles.cardLinkContent}>{children}</View>
+            <Text style={entryStyles.cardLinkArrow} accessibilityElementsHidden importantForAccessibility="no" aria-hidden>›</Text>
+          </View>
+        )}
+      </Pressable>
+    </Link>
+  );
 }
 
 type ActionProps = {

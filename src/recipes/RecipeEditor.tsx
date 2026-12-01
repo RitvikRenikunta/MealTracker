@@ -5,11 +5,13 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Action, EntryScreen, Field, FormError, StorageStatus, entryStyles } from '../components/EntryUI';
 import { useDatabase } from '../db/databaseContext';
 import { saveRecipe, type Recipe } from '../db/recipes';
-import { nutrients } from '../nutrition';
+import { nutrients, type NutrientKey } from '../nutrition';
 import {
   hasNutrition, measurementKey, needsNutritionReview, newIngredient, toRecipeDraft,
   validateRecipeDraft, type IngredientDraft,
 } from './recipeDraft';
+
+const optionalNutrients = nutrients.filter(({ key }) => key !== 'kcal');
 
 export function RecipeEditor({ initial }: { initial?: Recipe }) {
   const database = useDatabase();
@@ -130,7 +132,15 @@ type IngredientEditorProps = {
 function IngredientEditor({ ingredient, position, saving, errors, update, remove }: IngredientEditorProps) {
   const [expanded, setExpanded] = useState(false);
   const review = needsNutritionReview(ingredient);
-  const showNutrition = expanded || review || nutrients.some(({ key }) => errors[`${ingredient.key}.${key}`]);
+  const showNutrition = expanded || review || optionalNutrients.some(({ key }) => errors[`${ingredient.key}.${key}`]);
+
+  function updateNutrient(key: NutrientKey, value: string) {
+    update(previous => ({
+      ...previous,
+      [key]: value,
+      nutritionMeasurement: hasNutrition(previous) ? previous.nutritionMeasurement : measurementKey(previous),
+    }));
+  }
 
   return (
     <View style={entryStyles.card}>
@@ -146,21 +156,20 @@ function IngredientEditor({ ingredient, position, saving, errors, update, remove
           error={errors[`${ingredient.key}.${field}`]}
           onChangeText={value => update(previous => ({ ...previous, [field]: value }))} />
       ))}
-      {!review && <Action label={showNutrition ? 'Hide manual nutrition' : 'Manual nutrition'} tone="secondary"
+      <View style={entryStyles.group}>
+        <Text style={entryStyles.muted}>
+          Enter nutrition for {measurementKey(ingredient) ? `${ingredient.quantity.trim()} ${ingredient.unit.trim()}` : 'the full ingredient amount'}.
+        </Text>
+        <Field label="Calories (kcal, required)" inputMode="decimal" value={ingredient.kcal} editable={!saving}
+          error={errors[`${ingredient.key}.kcal`]} onChangeText={value => updateNutrient('kcal', value)} />
+      </View>
+      {!review && <Action label={showNutrition ? 'Hide optional nutrition' : 'Add optional nutrition'} tone="secondary"
         disabled={saving} onPress={() => setExpanded(!showNutrition)} />}
       {showNutrition && (
         <View style={entryStyles.group}>
-          <Text style={entryStyles.muted}>
-            Enter nutrition for {measurementKey(ingredient) ? `${ingredient.quantity.trim()} ${ingredient.unit.trim()}` : 'the full ingredient amount'}.
-            Leave unknown values blank.
-          </Text>
-          {nutrients.map(({ key, label, unit }) => (
+          {optionalNutrients.map(({ key, label, unit }) => (
             <Field key={key} label={`${label} (${unit})`} inputMode="decimal" value={ingredient[key]} editable={!saving}
-              error={errors[`${ingredient.key}.${key}`]} onChangeText={value => update(previous => ({
-                ...previous,
-                [key]: value,
-                nutritionMeasurement: hasNutrition(previous) ? previous.nutritionMeasurement : measurementKey(previous),
-              }))} />
+              error={errors[`${ingredient.key}.${key}`]} onChangeText={value => updateNutrient(key, value)} />
           ))}
         </View>
       )}

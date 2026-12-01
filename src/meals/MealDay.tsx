@@ -1,9 +1,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { Link } from 'expo-router';
 import { useCallback } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { Action, StorageStatus, entryStyles } from '../components/EntryUI';
+import { Action, EntryCardLink, StorageStatus, entryStyles } from '../components/EntryUI';
 import { getGoals, type DailyGoals } from '../db/goals';
 import { listMealsForDay, type Meal } from '../db/meals';
 import { useStorageQuery } from '../db/useStorageQuery';
@@ -34,7 +33,7 @@ export function MealDay({ day, showSettings = false, onUndone }: Props) {
         <>
           <DayProgress meals={result.data[0]} goals={result.data[1]} showSettings={showSettings} />
           <Action label="Log meal" href={{ pathname: '/meals/pick', params: { day } }} />
-          <View style={entryStyles.card}>
+          <View style={styles.mealList}>
             <Text accessibilityRole="header" style={entryStyles.heading}>Meals</Text>
             {result.data[0].length === 0 && <Text style={entryStyles.muted}>No meals logged for this day.</Text>}
             {result.data[0].map(meal => <MealRow key={meal.id} meal={meal} />)}
@@ -92,18 +91,15 @@ function MealRow({ meal }: { meal: Meal }) {
   const calories = values?.find(value => value.key === 'kcal');
   const protein = values?.find(value => value.key === 'protein_g');
   return (
-    <Link href={{ pathname: '/meals/[id]', params: { id: meal.id } }} asChild>
-      <Pressable accessibilityRole="link" accessibilityHint="Edit or delete this meal"
-        style={({ pressed }) => [styles.meal, pressed && entryStyles.disabled]}>
-        <Text style={entryStyles.label}>{meal.snapshot.name}</Text>
-        <Text style={entryStyles.muted}>{formatPortion(meal.portion)}</Text>
-        <Text style={entryStyles.body}>
-          {calories?.total == null ? 'Calories unknown' : describeAmount(calories, 'kcal')}
-          {' · '}
-          {protein?.total == null ? 'Protein unknown' : `${describeAmount(protein, 'g')} protein`}
-        </Text>
-      </Pressable>
-    </Link>
+    <EntryCardLink href={{ pathname: '/meals/[id]', params: { id: meal.id } }} hint="Edit or delete this meal">
+      <Text style={entryStyles.label}>{meal.snapshot.name}</Text>
+      <Text style={entryStyles.muted}>{formatPortion(meal.portion)}</Text>
+      <Text style={entryStyles.body}>
+        {calories?.total == null ? 'Calories unknown' : describeAmount(calories, 'kcal')}
+        {' · '}
+        {protein?.total == null ? 'Protein unknown' : `${describeAmount(protein, 'g')} protein`}
+      </Text>
+    </EntryCardLink>
   );
 }
 
@@ -113,5 +109,5 @@ const styles = StyleSheet.create({
   track: { height: 10, backgroundColor: '#e2ece3', borderRadius: 8, overflow: 'hidden' },
   fill: { height: '100%', backgroundColor: '#205542', borderRadius: 8 },
   exceeded: { backgroundColor: '#9b2e27' },
-  meal: { minHeight: 48, borderTopWidth: 1, borderTopColor: '#dce4db', gap: 4, paddingTop: 12 },
+  mealList: { gap: 12 },
 });

@@ -82,7 +82,10 @@ export function validateRecipeDraft(draft: RecipeDraft) {
     if (!unit) errors[`${key}.unit`] = 'Enter a unit such as g, cup, or piece.';
 
     for (const nutrient of nutrients) {
-      if (ingredient[nutrient.key].trim() && parseDecimal(ingredient[nutrient.key]) === null) {
+      const text = ingredient[nutrient.key].trim();
+      if (nutrient.key === 'kcal' && !text) {
+        errors[`${key}.kcal`] = 'Enter calories for this ingredient. Use 0 if it has none.';
+      } else if (text && parseDecimal(text) === null) {
         errors[`${key}.${nutrient.key}`] = 'Enter zero or a positive number.';
       }
     }
