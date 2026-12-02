@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import type { SuggestionRecipe } from '../meals/suggestions';
 import { nutrients, type NutrientValues } from '../nutrition';
 import { preparationKey, readFoodSource, resolveFood, type FoodSource } from '../usda/conversion';
 import { runDatabaseOperation } from './operations';
@@ -42,6 +43,30 @@ export function listRecipes(database: SQLiteDatabase, search = '') {
   ));
 }
 
+export function listSuggestionRecipes(database: SQLiteDatabase) {
+  return runDatabaseOperation(database, async (): Promise<SuggestionRecipe[]> => {
+    const rows = await database.getAllAsync<RecipeSummary & {
+      ingredient_count: number; kcal_count: number; protein_count: number;
+      kcal: number | null; protein_g: number | null;
+    }>(`
+      SELECT r.id, r.name, r.servings, COUNT(i.id) AS ingredient_count,
+        COUNT(i.kcal) AS kcal_count, COUNT(i.protein_g) AS protein_count,
+        SUM(i.kcal) AS kcal, SUM(i.protein_g) AS protein_g
+      FROM recipes AS r
+      LEFT JOIN recipe_ingredients AS i ON i.recipe_id = r.id
+      GROUP BY r.id
+    `);
+    return rows.map(row => ({
+      id: row.id,
+      name: row.name,
+      servings: row.servings,
+      batch: [
+        { ...nutrients[0], total: row.kcal, complete: row.ingredient_count > 0 && row.kcal_count === row.ingredient_count },
+        { ...nutrients[1], total: row.protein_g, complete: row.ingredient_count > 0 && row.protein_count === row.ingredient_count },
+      ],
+    }));
+  });
+}
 export function getRecipe(database: SQLiteDatabase, id: string) {
   return runDatabaseOperation(database, async (): Promise<Recipe | null> => {
     const recipe = await database.getFirstAsync<RecipeFields & { id: string }>(

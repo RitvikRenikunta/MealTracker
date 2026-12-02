@@ -69,10 +69,15 @@ export function formatPortion({ amount, unit }: Portion) {
   return `${formatNumber(amount)} ${label}`;
 }
 
+export function compareNutritionAmounts(amount: number, target: number) {
+  const difference = amount - target;
+  return Math.abs(difference) <= Number.EPSILON * Math.max(amount, target) * 4 ? 0 : Math.sign(difference);
+}
+
 export function describeProgress(key: TrackerKey, amount: NutritionAmount, target: number | undefined) {
   if (amount.total === null || target === undefined) return { fraction: null, status: null };
   const difference = amount.total - target;
-  const equal = Math.abs(difference) <= Number.EPSILON * Math.max(amount.total, target) * 4;
+  const equal = compareNutritionAmounts(amount.total, target) === 0;
   const fraction = Math.min(amount.total / target, 1);
   const remaining = formatNumber(Math.abs(difference));
 

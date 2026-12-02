@@ -14,7 +14,7 @@ export default function Today() {
         <Text accessibilityRole="header" style={entryStyles.title}>Today</Text>
         <Text style={entryStyles.muted}>{formatDay(day)}</Text>
       </View>
-      <MealDay day={day} showSettings />
+      <MealDay day={day} showSettings showSuggestions />
     </EntryScreen>
   );
 }

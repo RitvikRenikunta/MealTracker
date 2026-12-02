@@ -42,7 +42,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "usda:start": "node server/usda/start.mjs",
-    "usda:test": "node --test server/usda/proxy.test.mjs"
+    "usda:test": "node --test server/usda/proxy.test.mjs",
+    "test:suggestions": "node --test tests/meal-suggestions.test.mjs"
   },
   "private": true
 }

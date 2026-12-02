@@ -7,15 +7,16 @@ import { getGoals, type DailyGoals } from '../db/goals';
 import { listMealsForDay, type Meal } from '../db/meals';
 import { useStorageQuery } from '../db/useStorageQuery';
 import { formatNumber } from '../nutrition';
+import { MealSuggestions } from './MealSuggestions';
 import { MealUndo } from './MealUndo';
 import {
   describeAmount, describeProgress, formatPortion, portionNutrition, summarizeIntake,
   type NutritionAmount, type TrackerKey,
 } from './nutrition';
 
-type Props = { day: string; showSettings?: boolean; onUndone?: () => void };
+type Props = { day: string; showSettings?: boolean; showSuggestions?: boolean; onUndone?: () => void };
 
-export function MealDay({ day, showSettings = false, onUndone }: Props) {
+export function MealDay({ day, showSettings = false, showSuggestions = false, onUndone }: Props) {
   const { result, retry } = useStorageQuery(useCallback(
     (database: SQLiteDatabase) => Promise.all([listMealsForDay(database, day), getGoals(database, day)]),
     [day],
@@ -26,26 +27,31 @@ export function MealDay({ day, showSettings = false, onUndone }: Props) {
     onUndone?.();
   }
 
+  const notice = <MealUndo onUndone={refreshAfterUndo} />;
+  if (result.status !== 'ready') {
+    return <>{notice}<StorageStatus status={result.status} retry={retry} /></>;
+  }
+
+  const [meals, goals] = result.data;
+  const totals = summarizeIntake(meals);
   return (
     <>
-      <MealUndo onUndone={refreshAfterUndo} />
-      {result.status !== 'ready' ? <StorageStatus status={result.status} retry={retry} /> : (
-        <>
-          <DayProgress meals={result.data[0]} goals={result.data[1]} showSettings={showSettings} />
-          <Action label="Log meal" href={{ pathname: '/meals/pick', params: { day } }} />
-          <View style={styles.mealList}>
-            <Text accessibilityRole="header" style={entryStyles.heading}>Meals</Text>
-            {result.data[0].length === 0 && <Text style={entryStyles.muted}>No meals logged for this day.</Text>}
-            {result.data[0].map(meal => <MealRow key={meal.id} meal={meal} />)}
-          </View>
-        </>
-      )}
+      {notice}
+      <DayProgress totals={totals} goals={goals} showSettings={showSettings} />
+      <Action label="Log meal" href={{ pathname: '/meals/pick', params: { day } }} />
+      <View style={styles.mealList}>
+        <Text accessibilityRole="header" style={entryStyles.heading}>Meals</Text>
+        {meals.length === 0 && <Text style={entryStyles.muted}>No meals logged for this day.</Text>}
+        {meals.map(meal => <MealRow key={meal.id} meal={meal} />)}
+      </View>
+      {showSuggestions && <MealSuggestions day={day} totals={totals} goals={goals} />}
     </>
   );
 }
 
-function DayProgress({ meals, goals, showSettings }: { meals: Meal[]; goals: DailyGoals | null; showSettings: boolean }) {
-  const totals = summarizeIntake(meals);
+function DayProgress({ totals, goals, showSettings }: {
+  totals: ReturnType<typeof summarizeIntake>; goals: DailyGoals | null; showSettings: boolean;
+}) {
   return (
     <View style={entryStyles.card}>
       <Text accessibilityRole="header" style={entryStyles.heading}>Daily intake</Text>
