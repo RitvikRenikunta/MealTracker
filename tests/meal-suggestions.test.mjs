@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmdirSync, unlinkSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { extname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { extname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
@@ -15,9 +17,11 @@ const hook = registerHooks({
   },
 });
 const { getGoals, saveGoals } = await import('../src/db/goals.ts');
-const { listMealsForDay, logMeal, deleteMeal } = await import('../src/db/meals.ts');
+const { deleteGroceryItem, getGroceryItem, listGroceryItems, saveGroceryItem } = await import('../src/db/groceryItems.ts');
+const { listMealsForDay, logMeal, deleteMeal, getMeal } = await import('../src/db/meals.ts');
 const { migrateDatabase } = await import('../src/db/migrations.ts');
-const { getRecipe, listSuggestionRecipes, saveRecipe } = await import('../src/db/recipes.ts');
+const { deletePreppedMeal, getPreppedMeal, listPreppedMeals, savePreppedMeal } = await import('../src/db/preppedMeals.ts');
+const { deleteRecipe, getRecipe, listSuggestionRecipes, saveRecipe } = await import('../src/db/recipes.ts');
 const { portionNutrition, snapshotRecipe, summarizeIntake } = await import('../src/meals/nutrition.ts');
 const { getSuggestionBudget, rankMealSuggestions } = await import('../src/meals/suggestions.ts');
 hook.deregister();
@@ -81,13 +85,11 @@ test('evaluates one serving per recipe and sorts ties deterministically before t
     [['more-protein', 1, 18], ['less-protein', 1, 10]]);
 });
 
-test('uses one SQLite query, rejects partial nutrition, and updates after recipe and log changes', async () => {
-  const native = new DatabaseSync(':memory:');
-  let queries = 0;
-  const database = {
+function useSQLite(native, onRead = () => {}) {
+  return {
     async execAsync(sql) { native.exec(sql); },
     async getFirstAsync(sql, ...params) { return native.prepare(sql).get(...params) ?? null; },
-    async getAllAsync(sql, ...params) { queries += 1; return native.prepare(sql).all(...params); },
+    async getAllAsync(sql, ...params) { onRead(); return native.prepare(sql).all(...params); },
     async runAsync(sql, ...params) { return native.prepare(sql).run(...params); },
     async withTransactionAsync(task) {
       native.exec('BEGIN');
@@ -100,6 +102,12 @@ test('uses one SQLite query, rejects partial nutrition, and updates after recipe
       }
     },
   };
+}
+
+test('uses one SQLite query, rejects partial nutrition, and updates after recipe and log changes', async () => {
+  const native = new DatabaseSync(':memory:');
+  let queries = 0;
+  const database = useSQLite(native, () => { queries += 1; });
   try {
     await migrateDatabase(database);
     await saveGoals(database, goals.effective_date, { calorie_cap_kcal: 450, protein_min_g: 30 });
@@ -131,6 +139,112 @@ test('uses one SQLite query, rejects partial nutrition, and updates after recipe
     const afterDeletion = summarizeIntake(await listMealsForDay(database, day));
     const refreshed = rankMealSuggestions(await listSuggestionRecipes(database), getSuggestionBudget(afterDeletion, settings));
     assert.equal(refreshed.suggestions[0].kcal, 400);
+  } finally {
+    native.close();
+  }
+});
+
+test('upgrades a populated version 3 database atomically and keeps inventory after reopening', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'mealtracker-inventory-'));
+  const path = join(directory, 'mealtracker.db');
+  let native = new DatabaseSync(path);
+  try {
+    const database = useSQLite(native);
+    let failVersionUpdate = true;
+    const execAsync = database.execAsync;
+    database.execAsync = async (sql) => {
+      if (failVersionUpdate && sql === 'PRAGMA user_version = 4;') throw new Error('Interrupted upgrade');
+      await execAsync(sql);
+    };
+
+    await assert.rejects(migrateDatabase(database), /Interrupted upgrade/);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 3);
+    assert.deepEqual(await database.getAllAsync(
+      "SELECT name FROM sqlite_schema WHERE name IN ('grocery_items', 'prepped_meals')",
+    ), []);
+    const recipeId = await saveRecipe(database, recipeInput('Chili', 400, 32));
+    const logId = await logMeal(database, recipeId, goals.effective_date, { amount: 1, unit: 'serving' });
+
+    failVersionUpdate = false;
+    await migrateDatabase(database);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 4);
+    assert.equal((await getRecipe(database, recipeId)).name, 'Chili');
+    assert.equal((await getMeal(database, logId)).snapshot.name, 'Chili');
+    assert.deepEqual(await listGroceryItems(database), []);
+    assert.deepEqual(await listPreppedMeals(database), []);
+
+    const itemId = await saveGroceryItem(database, { name: 'Rice', quantity: 1.5, unit: 'cups' });
+    const mealId = await savePreppedMeal(database, { name: 'Leftover chili', servings_on_hand: 0.5, recipe_id: recipeId });
+    native.close();
+    native = new DatabaseSync(path);
+    const reopened = useSQLite(native);
+    await migrateDatabase(reopened);
+    assert.equal((await getGroceryItem(reopened, itemId)).quantity, 1.5);
+    assert.equal((await getPreppedMeal(reopened, mealId)).recipe_name, 'Chili');
+
+    await deleteRecipe(reopened, recipeId);
+    const meal = await getPreppedMeal(reopened, mealId);
+    assert.equal(meal.recipe_id, null);
+    assert.equal(meal.recipe_name, null);
+    assert.equal(meal.name, 'Leftover chili');
+    assert.equal(meal.servings_on_hand, 0.5);
+    assert.equal((await getMeal(reopened, logId)).snapshot.name, 'Chili');
+  } finally {
+    if (native.isOpen) native.close();
+    unlinkSync(path);
+    rmdirSync(directory);
+  }
+});
+
+test('validates inventory edits and lists stock first with deterministic order', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    let queries = 0;
+    const database = useSQLite(native, () => { queries += 1; });
+    await migrateDatabase(database);
+    const eggs = { name: ' eggs ', quantity: 6, unit: ' each ', brand: ' ', preparation: ' raw ' };
+    const soup = { name: 'Soup', servings_on_hand: 0.5 };
+    const eggsId = await saveGroceryItem(database, eggs);
+    const soupId = await savePreppedMeal(database, soup);
+    for (const invalid of [-1, Infinity, NaN]) {
+      await assert.rejects(saveGroceryItem(database, { ...eggs, quantity: invalid }, eggsId), /Grocery quantity/);
+      await assert.rejects(savePreppedMeal(database, { ...soup, servings_on_hand: invalid }, soupId), /Servings on hand/);
+    }
+    await assert.rejects(saveGroceryItem(database, { ...eggs, name: ' ' }), /name is required/);
+    await assert.rejects(saveGroceryItem(database, { ...eggs, unit: '\t' }), /unit is required/);
+    await assert.rejects(savePreppedMeal(database, { ...soup, name: ' ' }), /name is required/);
+    await assert.rejects(savePreppedMeal(database, { ...soup, recipe_id: 'missing' }, soupId), /FOREIGN KEY/);
+    const originalEggs = await getGroceryItem(database, eggsId);
+    assert.equal(originalEggs.quantity, 6);
+    assert.equal((await getPreppedMeal(database, soupId)).servings_on_hand, 0.5);
+
+    await saveGroceryItem(database, { ...eggs, quantity: 0 }, eggsId);
+    const eggsRow = await getGroceryItem(database, eggsId);
+    assert.deepEqual({ ...eggsRow }, {
+      id: eggsId, name: 'eggs', quantity: 0, unit: 'each', brand: null, preparation: 'raw',
+      created_at: originalEggs.created_at, updated_at: new Date(eggsRow.updated_at).toISOString(),
+    });
+    const flour = { name: 'Flour', quantity: 1.5, unit: 'cups' };
+    const flourIds = await Promise.all([
+      saveGroceryItem(database, flour),
+      saveGroceryItem(database, { ...flour, name: 'flour' }),
+    ]);
+    await saveGroceryItem(database, { name: 'Zucchini', quantity: 1, unit: 'each' });
+    await savePreppedMeal(database, { name: 'Chili', servings_on_hand: 0 });
+    const before = queries;
+    const items = await listGroceryItems(database);
+    const meals = await listPreppedMeals(database);
+    assert.equal(queries - before, 2);
+    assert.deepEqual(items.slice(0, 2).map(item => item.id), flourIds.sort());
+    assert.deepEqual(items.slice(2).map(item => item.name), ['Zucchini', 'eggs']);
+    assert.deepEqual(meals.map(meal => meal.name), ['Soup', 'Chili']);
+
+    await deleteGroceryItem(database, eggsId);
+    await deletePreppedMeal(database, soupId);
+    assert.equal(await getGroceryItem(database, eggsId), null);
+    assert.equal(await getPreppedMeal(database, soupId), null);
+    await assert.rejects(saveGroceryItem(database, eggs, eggsId), /no longer exists/);
+    await assert.rejects(savePreppedMeal(database, soup, soupId), /no longer exists/);
   } finally {
     native.close();
   }

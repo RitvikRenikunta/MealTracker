@@ -91,6 +91,29 @@ const migrations = [
       snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json))
     ) STRICT;
   `,
+  `
+    CREATE TABLE grocery_items (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+      quantity REAL NOT NULL CHECK (quantity >= 0),
+      unit TEXT NOT NULL CHECK (length(trim(unit)) > 0),
+      brand TEXT,
+      preparation TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    ) STRICT;
+
+    CREATE TABLE prepped_meals (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+      servings_on_hand REAL NOT NULL CHECK (servings_on_hand >= 0),
+      recipe_id TEXT REFERENCES recipes(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    ) STRICT;
+
+    CREATE INDEX prepped_meals_recipe_id ON prepped_meals (recipe_id);
+  `,
 ];
 
 export async function migrateDatabase(database: SQLiteDatabase) {
