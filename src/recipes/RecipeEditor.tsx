@@ -6,8 +6,10 @@ import { Action, EntryScreen, Field, FormError, StorageStatus, entryStyles } fro
 import { useDatabase } from '../db/databaseContext';
 import { saveRecipe, type Recipe } from '../db/recipes';
 import { nutrients, type NutrientKey } from '../nutrition';
+import { FoodConversion, FoodLookup } from '../usda/FoodLookup';
+import { preparationKey } from '../usda/conversion';
 import {
-  hasNutrition, measurementKey, needsNutritionReview, newIngredient, toRecipeDraft,
+  hasNutrition, measurementKey, needsNutritionReview, newIngredient, toManualNutrition, toRecipeDraft,
   validateRecipeDraft, type IngredientDraft,
 } from './recipeDraft';
 
@@ -131,6 +133,9 @@ type IngredientEditorProps = {
 
 function IngredientEditor({ ingredient, position, saving, errors, update, remove }: IngredientEditorProps) {
   const [expanded, setExpanded] = useState(false);
+  const [lookupOpen, setLookupOpen] = useState(false);
+  const source = ingredient.foodSource;
+  const preparationChanged = source !== null && source.preparation !== preparationKey(ingredient.preparation);
   const review = needsNutritionReview(ingredient);
   const showNutrition = expanded || review || optionalNutrients.some(({ key }) => errors[`${ingredient.key}.${key}`]);
 
@@ -156,32 +161,71 @@ function IngredientEditor({ ingredient, position, saving, errors, update, remove
           error={errors[`${ingredient.key}.${field}`]}
           onChangeText={value => update(previous => ({ ...previous, [field]: value }))} />
       ))}
-      <View style={entryStyles.group}>
-        <Text style={entryStyles.muted}>
-          Enter nutrition for {measurementKey(ingredient) ? `${ingredient.quantity.trim()} ${ingredient.unit.trim()}` : 'the full ingredient amount'}.
-        </Text>
-        <Field label="Calories (kcal, required)" inputMode="decimal" value={ingredient.kcal} editable={!saving}
-          error={errors[`${ingredient.key}.kcal`]} onChangeText={value => updateNutrient('kcal', value)} />
-      </View>
-      {!review && <Action label={showNutrition ? 'Hide optional nutrition' : 'Add optional nutrition'} tone="secondary"
-        disabled={saving} onPress={() => setExpanded(!showNutrition)} />}
-      {showNutrition && (
-        <View style={entryStyles.group}>
-          {optionalNutrients.map(({ key, label, unit }) => (
-            <Field key={key} label={`${label} (${unit})`} inputMode="decimal" value={ingredient[key]} editable={!saving}
-              error={errors[`${ingredient.key}.${key}`]} onChangeText={value => updateNutrient(key, value)} />
-          ))}
-        </View>
+      <Action label={source ? 'Replace USDA match' : 'Look up ingredient'} tone="secondary"
+        disabled={saving} onPress={() => setLookupOpen(true)} />
+      {lookupOpen && (
+        <FoodLookup name={ingredient.name} initialBrand={ingredient.brand} measurement={ingredient} onClose={() => setLookupOpen(false)}
+          onApply={foodSource => {
+            update(previous => ({ ...previous, name: previous.name.trim() ? previous.name : foodSource.food.description, foodSource }));
+            setLookupOpen(false);
+          }}
+          onManual={values => {
+            update(previous => toManualNutrition(previous, values));
+            setExpanded(true);
+            setLookupOpen(false);
+          }}
+        />
       )}
-      {review && (
-        <View style={entryStyles.group}>
-          <FormError>{errors[`${ingredient.key}.nutrition`] ?? 'The amount changed. Review the nutrition for this measurement.'}</FormError>
-          <Action label="Use these values for this amount" tone="secondary" disabled={saving || !measurementKey(ingredient)}
-            onPress={() => update(previous => ({ ...previous, nutritionMeasurement: measurementKey(previous) }))} />
-          <Action label="Clear nutrition" tone="secondary" disabled={saving} onPress={() => update(previous => ({
-            ...previous, kcal: '', protein_g: '', fiber_g: '', fat_g: '', carbs_g: '', nutritionMeasurement: '',
-          }))} />
-        </View>
+      {source ? (
+        <>
+          <FoodConversion key={source.food.fdcId} food={source.food} measurement={ingredient} conversion={source.conversion}
+            disabled={saving} onChoose={conversion => update(previous => ({
+              ...previous, foodSource: { ...source, conversion },
+            }))} />
+          {preparationChanged && (
+            <View style={entryStyles.group}>
+              <FormError>Preparation changed. Confirm the USDA food still matches or select a different food.</FormError>
+              <Action label="Confirm food match" tone="secondary" disabled={saving} onPress={() => update(previous => ({
+                ...previous, foodSource: { ...source, preparation: preparationKey(previous.preparation) },
+              }))} />
+            </View>
+          )}
+          {errors[`${ingredient.key}.foodSource`] && <FormError>{errors[`${ingredient.key}.foodSource`]}</FormError>}
+          <Action label="Enter nutrition manually" tone="secondary" disabled={saving} onPress={() => {
+            update(previous => toManualNutrition(previous));
+            setExpanded(true);
+          }} />
+        </>
+      ) : (
+        <>
+          <View style={entryStyles.group}>
+            <Text style={entryStyles.muted}>
+              Enter nutrition for {measurementKey(ingredient) ? `${ingredient.quantity.trim()} ${ingredient.unit.trim()}` : 'the full ingredient amount'}.
+            </Text>
+            <Field label="Calories (kcal, required)" inputMode="decimal" value={ingredient.kcal} editable={!saving}
+              error={errors[`${ingredient.key}.kcal`]} onChangeText={value => updateNutrient('kcal', value)} />
+          </View>
+          {!review && <Action label={showNutrition ? 'Hide optional nutrition' : 'Add optional nutrition'} tone="secondary"
+            disabled={saving} onPress={() => setExpanded(!showNutrition)} />}
+          {showNutrition && (
+            <View style={entryStyles.group}>
+              {optionalNutrients.map(({ key, label, unit }) => (
+                <Field key={key} label={`${label} (${unit})`} inputMode="decimal" value={ingredient[key]} editable={!saving}
+                  error={errors[`${ingredient.key}.${key}`]} onChangeText={value => updateNutrient(key, value)} />
+              ))}
+            </View>
+          )}
+          {review && (
+            <View style={entryStyles.group}>
+              <FormError>{errors[`${ingredient.key}.nutrition`] ?? 'The amount changed. Review the nutrition for this measurement.'}</FormError>
+              <Action label="Use these values for this amount" tone="secondary" disabled={saving || !measurementKey(ingredient)}
+                onPress={() => update(previous => ({ ...previous, nutritionMeasurement: measurementKey(previous) }))} />
+              <Action label="Clear nutrition" tone="secondary" disabled={saving} onPress={() => update(previous => ({
+                ...previous, kcal: '', protein_g: '', fiber_g: '', fat_g: '', carbs_g: '', nutritionMeasurement: '',
+              }))} />
+            </View>
+          )}
+        </>
       )}
       <Action label="Remove ingredient" tone="destructive" onPress={remove} disabled={saving} />
     </View>

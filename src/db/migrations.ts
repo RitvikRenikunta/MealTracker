@@ -85,6 +85,12 @@ const migrations = [
 
     ALTER TABLE recipes DROP COLUMN instructions;
   `,
+  `
+    CREATE TABLE recipe_ingredient_food_sources (
+      ingredient_id TEXT PRIMARY KEY NOT NULL REFERENCES recipe_ingredients(id) ON DELETE CASCADE,
+      snapshot_json TEXT NOT NULL CHECK (json_valid(snapshot_json))
+    ) STRICT;
+  `,
 ];
 
 export async function migrateDatabase(database: SQLiteDatabase) {

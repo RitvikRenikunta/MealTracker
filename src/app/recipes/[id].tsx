@@ -80,6 +80,12 @@ export default function RecipeDetail() {
                 {(ingredient.brand || ingredient.preparation) && (
                   <Text style={entryStyles.muted}>{[ingredient.brand, ingredient.preparation].filter(Boolean).join(' · ')}</Text>
                 )}
+                {ingredient.foodSource && (
+                  <Text style={entryStyles.muted}>
+                    USDA FoodData Central · {ingredient.foodSource.food.description}
+                    {ingredient.foodSource.food.brand ? ` · ${ingredient.foodSource.food.brand}` : ''}
+                  </Text>
+                )}
               </View>
             ))}
           </View>

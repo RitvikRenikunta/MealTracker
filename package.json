@@ -40,7 +40,9 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "usda:start": "node server/usda/start.mjs",
+    "usda:test": "node --test server/usda/proxy.test.mjs"
   },
   "private": true
 }

@@ -1,5 +1,6 @@
 import type { IngredientInput, Recipe, RecipeInput } from '../db/recipes';
-import { editableNumber, nutrients, parseDecimal, parseQuantity, type NutrientKey } from '../nutrition';
+import { editableNumber, nutrients, parseDecimal, parseQuantity, type NutrientKey, type NutrientValues } from '../nutrition';
+import { preparationKey, resolveFood, type FoodSource } from '../usda/conversion';
 
 export type IngredientDraft = Record<NutrientKey, string> & {
   key: string;
@@ -10,11 +11,12 @@ export type IngredientDraft = Record<NutrientKey, string> & {
   brand: string;
   preparation: string;
   nutritionMeasurement: string;
+  foodSource: FoodSource | null;
 };
 
 export function newIngredient(key: string): IngredientDraft {
   return {
-    key, name: '', quantity: '', unit: '', brand: '', preparation: '', nutritionMeasurement: '',
+    key, name: '', quantity: '', unit: '', brand: '', preparation: '', nutritionMeasurement: '', foodSource: null,
     kcal: '', protein_g: '', fiber_g: '', fat_g: '', carbs_g: '',
   };
 }
@@ -31,6 +33,23 @@ export function hasNutrition(ingredient: IngredientDraft) {
 
 export function needsNutritionReview(ingredient: IngredientDraft) {
   return hasNutrition(ingredient) && measurementKey(ingredient) !== ingredient.nutritionMeasurement;
+}
+
+export function linkedNutrition(ingredient: IngredientDraft) {
+  const source = ingredient.foodSource;
+  if (!source || source.preparation !== preparationKey(ingredient.preparation)) return null;
+  return resolveFood(source.food, ingredient, source.conversion);
+}
+
+export function toManualNutrition(ingredient: IngredientDraft, values?: NutrientValues): IngredientDraft {
+  if (!values && !ingredient.foodSource) return ingredient;
+  const nutrition = values ?? linkedNutrition(ingredient)?.values;
+  return {
+    ...ingredient, foodSource: null, nutritionMeasurement: measurementKey(ingredient),
+    kcal: editableNumber(nutrition?.kcal), protein_g: editableNumber(nutrition?.protein_g),
+    fiber_g: editableNumber(nutrition?.fiber_g), fat_g: editableNumber(nutrition?.fat_g),
+    carbs_g: editableNumber(nutrition?.carbs_g),
+  };
 }
 
 export function toRecipeDraft(recipe?: Recipe) {
@@ -81,7 +100,13 @@ export function validateRecipeDraft(draft: RecipeDraft) {
     if (quantity === null) errors[`${key}.quantity`] = 'Enter an amount such as 0.5, ½, or 1 1/2.';
     if (!unit) errors[`${key}.unit`] = 'Enter a unit such as g, cup, or piece.';
 
-    for (const nutrient of nutrients) {
+    const linked = linkedNutrition(ingredient);
+    if (ingredient.foodSource && !linked) {
+      errors[`${key}.foodSource`] = 'Check the food match and conversion, or enter nutrition manually.';
+    } else if (linked && linked.values.kcal === null) {
+      errors[`${key}.foodSource`] = 'This food has no usable calories. Enter nutrition manually or choose a different food.';
+    }
+    for (const nutrient of ingredient.foodSource ? [] : nutrients) {
       const text = ingredient[nutrient.key].trim();
       if (nutrient.key === 'kcal' && !text) {
         errors[`${key}.kcal`] = 'Enter calories for this ingredient. Use 0 if it has none.';
@@ -89,7 +114,7 @@ export function validateRecipeDraft(draft: RecipeDraft) {
         errors[`${key}.${nutrient.key}`] = 'Enter zero or a positive number.';
       }
     }
-    if (needsNutritionReview(ingredient)) {
+    if (!ingredient.foodSource && needsNutritionReview(ingredient)) {
       errors[`${key}.nutrition`] = 'Confirm the nutrition for the new amount or clear the values.';
     }
 
@@ -99,6 +124,8 @@ export function validateRecipeDraft(draft: RecipeDraft) {
       kcal: parseDecimal(ingredient.kcal), protein_g: parseDecimal(ingredient.protein_g),
       fiber_g: parseDecimal(ingredient.fiber_g), fat_g: parseDecimal(ingredient.fat_g),
       carbs_g: parseDecimal(ingredient.carbs_g),
+      ...linked?.values,
+      foodSource: linked?.source ?? null,
     };
   });
 

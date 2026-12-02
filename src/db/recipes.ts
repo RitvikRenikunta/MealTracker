@@ -1,6 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { nutrients, type NutrientValues } from '../nutrition';
+import { preparationKey, readFoodSource, resolveFood, type FoodSource } from '../usda/conversion';
 import { runDatabaseOperation } from './operations';
 
 export type RecipeSummary = {
@@ -17,6 +18,7 @@ export type IngredientInput = NutrientValues & {
   unit: string;
   brand: string | null;
   preparation: string | null;
+  foodSource?: FoodSource | null;
 };
 
 type RecipeFields = {
@@ -28,7 +30,7 @@ type RecipeFields = {
 export type RecipeInput = RecipeFields & { ingredients: IngredientInput[]; instructions: string[] };
 export type Recipe = RecipeFields & {
   id: string;
-  ingredients: (IngredientInput & { id: string })[];
+  ingredients: (IngredientInput & { id: string; foodSource: FoodSource | null })[];
   instructions: { position: number; body: string }[];
 };
 
@@ -48,16 +50,22 @@ export function getRecipe(database: SQLiteDatabase, id: string) {
     );
     if (!recipe) return null;
 
-    const ingredients = await database.getAllAsync<Recipe['ingredients'][number]>(
-      `SELECT id, name, quantity_text, quantity, unit, brand, preparation, kcal, protein_g,
-              fiber_g, fat_g, carbs_g
-       FROM recipe_ingredients WHERE recipe_id = ? ORDER BY position`,
+    const rows = await database.getAllAsync<Omit<Recipe['ingredients'][number], 'foodSource'> & { snapshot_json: string | null }>(
+      `SELECT i.id, i.name, i.quantity_text, i.quantity, i.unit, i.brand, i.preparation, i.kcal, i.protein_g,
+              i.fiber_g, i.fat_g, i.carbs_g, source.snapshot_json
+       FROM recipe_ingredients AS i
+       LEFT JOIN recipe_ingredient_food_sources AS source ON source.ingredient_id = i.id
+       WHERE i.recipe_id = ? ORDER BY i.position`,
       id,
     );
     const instructions = await database.getAllAsync<Recipe['instructions'][number]>(
       'SELECT position, body FROM instructions WHERE recipe_id = ? ORDER BY position',
       id,
     );
+    const ingredients = rows.map(({ snapshot_json, ...ingredient }) => ({
+      ...ingredient,
+      foodSource: snapshot_json === null ? null : readFoodSource(snapshot_json),
+    }));
     return { ...recipe, ingredients, instructions };
   });
 }
@@ -71,8 +79,18 @@ export function saveRecipe(database: SQLiteDatabase, recipe: RecipeInput, id?: s
     requirePositive(recipe.servings);
     if (recipe.cooked_weight_g !== null) requirePositive(recipe.cooked_weight_g);
     if (!recipe.ingredients.length) throw new Error('A recipe needs an ingredient.');
-    for (const ingredient of recipe.ingredients) {
+    const ingredients = recipe.ingredients.map(input => {
+      const ingredient = { ...input };
       requirePositive(ingredient.quantity);
+      if (ingredient.foodSource) {
+        const preparation = ingredient.preparation ?? '';
+        const { food, conversion } = ingredient.foodSource;
+        const resolved = resolveFood(food, { quantity: ingredient.quantity_text, unit: ingredient.unit, preparation }, conversion);
+        if (!resolved || ingredient.foodSource.preparation !== preparationKey(preparation)) {
+          throw new Error('Review the USDA food and conversion for this ingredient.');
+        }
+        Object.assign(ingredient, resolved.values, { foodSource: resolved.source });
+      }
       if (ingredient.kcal == null) throw new Error('Calories are required for each ingredient.');
       for (const { key } of nutrients) {
         const value = ingredient[key];
@@ -80,7 +98,8 @@ export function saveRecipe(database: SQLiteDatabase, recipe: RecipeInput, id?: s
           throw new Error('Nutrient amounts must be non-negative and finite.');
         }
       }
-    }
+      return ingredient;
+    });
 
     let recipeId = id;
     const now = new Date().toISOString();
@@ -113,17 +132,24 @@ export function saveRecipe(database: SQLiteDatabase, recipe: RecipeInput, id?: s
         );
       }
 
-      for (const [position, ingredient] of recipe.ingredients.entries()) {
-        await database.runAsync(
+      for (const [position, ingredient] of ingredients.entries()) {
+        const inserted = await database.getFirstAsync<{ id: string }>(
           `INSERT INTO recipe_ingredients
              (id, recipe_id, position, name, quantity_text, quantity, unit, brand, preparation,
               kcal, protein_g, fiber_g, fat_g, carbs_g)
-           VALUES (coalesce(?, lower(hex(randomblob(16)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (coalesce(?, lower(hex(randomblob(16)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
           ingredient.id ?? null, recipeId, position, ingredient.name.trim(),
           ingredient.quantity_text, ingredient.quantity, ingredient.unit.trim(),
           ingredient.brand, ingredient.preparation, ingredient.kcal, ingredient.protein_g,
           ingredient.fiber_g, ingredient.fat_g, ingredient.carbs_g,
         );
+        if (!inserted) throw new Error('Ingredient could not be saved.');
+        if (ingredient.foodSource) {
+          await database.runAsync(
+            'INSERT INTO recipe_ingredient_food_sources (ingredient_id, snapshot_json) VALUES (?, ?)',
+            inserted.id, JSON.stringify(ingredient.foodSource),
+          );
+        }
       }
     });
     if (recipeId === undefined) throw new Error('Recipe could not be saved.');
