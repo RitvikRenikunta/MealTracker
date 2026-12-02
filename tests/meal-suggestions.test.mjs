@@ -24,6 +24,7 @@ const { deletePreppedMeal, getPreppedMeal, listPreppedMeals, savePreppedMeal } =
 const { deleteRecipe, getRecipe, listSuggestionRecipes, saveRecipe } = await import('../src/db/recipes.ts');
 const { portionNutrition, snapshotRecipe, summarizeIntake } = await import('../src/meals/nutrition.ts');
 const { getSuggestionBudget, rankMealSuggestions } = await import('../src/meals/suggestions.ts');
+const { parseQuantity } = await import('../src/nutrition.ts');
 hook.deregister();
 
 const goals = { effective_date: '2026-12-01', calorie_cap_kcal: 2000, protein_min_g: 130 };
@@ -174,13 +175,20 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
     assert.deepEqual(await listPreppedMeals(database), []);
 
     const itemId = await saveGroceryItem(database, { name: 'Rice', quantity: 1.5, unit: 'cups' });
-    const mealId = await savePreppedMeal(database, { name: 'Leftover chili', servings_on_hand: 0.5, recipe_id: recipeId });
+    const mealInput = { name: 'Leftover chili', servings_on_hand: 3, recipe_id: recipeId };
+    const mealId = await savePreppedMeal(database, mealInput);
+    await savePreppedMeal(database, { ...mealInput, servings_on_hand: 0.5 }, mealId);
     native.close();
     native = new DatabaseSync(path);
     const reopened = useSQLite(native);
     await migrateDatabase(reopened);
     assert.equal((await getGroceryItem(reopened, itemId)).quantity, 1.5);
-    assert.equal((await getPreppedMeal(reopened, mealId)).recipe_name, 'Chili');
+    const prepped = await getPreppedMeal(reopened, mealId);
+    assert.equal(prepped.recipe_name, 'Chili');
+    assert.equal(prepped.servings_on_hand, 0.5);
+    await savePreppedMeal(reopened, { ...prepped, recipe_id: null }, mealId);
+    assert.equal((await getPreppedMeal(reopened, mealId)).recipe_id, null);
+    await savePreppedMeal(reopened, prepped, mealId);
 
     await deleteRecipe(reopened, recipeId);
     const meal = await getPreppedMeal(reopened, mealId);
@@ -248,4 +256,18 @@ test('validates inventory edits and lists stock first with deterministic order',
   } finally {
     native.close();
   }
+});
+
+test('stock entry accepts zero and fractional amounts while meal portions still require positive quantities', () => {
+  const stock = { allowZero: true };
+  assert.equal(parseQuantity('0', stock), 0);
+  assert.equal(parseQuantity('6', stock), 6);
+  assert.equal(parseQuantity('1.5', stock), 1.5);
+  assert.equal(parseQuantity('1½', stock), 1.5);
+  assert.equal(parseQuantity('1/2', stock), 0.5);
+  for (const invalid of ['', '-1', '1/0', 'Infinity', '1 cup']) {
+    assert.equal(parseQuantity(invalid, stock), null);
+  }
+  assert.equal(parseQuantity('0'), null);
+  assert.equal(parseQuantity('1/2'), 0.5);
 });

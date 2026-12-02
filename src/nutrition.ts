@@ -23,7 +23,7 @@ export function parseDecimal(text: string) {
   return Number.isFinite(number) ? number : null;
 }
 
-export function parseQuantity(text: string) {
+export function parseQuantity(text: string, { allowZero = false } = {}) {
   const value = Array.from(text, character =>
     fractionSymbols[character] ? ` ${fractionSymbols[character]}` : character,
   ).join('').replaceAll('⁄', '/').trim();
@@ -31,7 +31,9 @@ export function parseQuantity(text: string) {
   const quantity = fraction
     ? Number(fraction[1] ?? 0) + Number(fraction[2]) / Number(fraction[3])
     : parseDecimal(value);
-  return quantity !== null && Number.isFinite(quantity) && quantity > 0 ? quantity : null;
+  return quantity !== null && Number.isFinite(quantity) && (quantity > 0 || (allowZero && quantity === 0))
+    ? quantity
+    : null;
 }
 
 export function calculateBatchNutrition(ingredients: readonly NutrientValues[]) {
