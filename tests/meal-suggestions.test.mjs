@@ -128,8 +128,8 @@ test('uses one SQLite query, rejects partial nutrition, and updates after recipe
     assert.equal(logged.kcal.total, 400);
     assert.equal(getSuggestionBudget(logged, settings).status, 'proteinMet');
     await deleteMeal(database, logId);
-    const afterUndo = summarizeIntake(await listMealsForDay(database, day));
-    const refreshed = rankMealSuggestions(await listSuggestionRecipes(database), getSuggestionBudget(afterUndo, settings));
+    const afterDeletion = summarizeIntake(await listMealsForDay(database, day));
+    const refreshed = rankMealSuggestions(await listSuggestionRecipes(database), getSuggestionBudget(afterDeletion, settings));
     assert.equal(refreshed.suggestions[0].kcal, 400);
   } finally {
     native.close();

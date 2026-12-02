@@ -8,7 +8,6 @@ import { useDatabase } from '../../db/databaseContext';
 import { deleteRecipe, getRecipe } from '../../db/recipes';
 import { useStorageQuery } from '../../db/useStorageQuery';
 import { useLocalDay } from '../../hooks/useLocalDay';
-import { MealUndo } from '../../meals/MealUndo';
 import { calculateBatchNutrition, formatNumber } from '../../nutrition';
 
 export default function RecipeDetail() {
@@ -48,7 +47,6 @@ export default function RecipeDetail() {
   return (
     <EntryScreen>
       <Stack.Screen options={{ title: 'Recipe' }} />
-      <MealUndo />
       {result.status !== 'ready' && <StorageStatus status={result.status} retry={retry} />}
       {result.status === 'ready' && !recipe && <Text style={entryStyles.body}>This recipe couldn’t be found.</Text>}
       {recipe && (

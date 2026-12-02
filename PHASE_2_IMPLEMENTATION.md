@@ -55,7 +55,7 @@ Show up to three suggestions on Today using the current local date and only the 
 2. **Calculate the available budget.** Set `remaining kcal = max(0, cap − calories eaten)` and `protein gap = max(0, minimum − protein eaten)`. Evaluate one serving per recipe using its current batch yield. Exclude candidates with incomplete calories or protein, candidates with zero protein contribution, and servings whose calories exceed the remaining budget. Equality with the budget is allowed.
 3. **Rank and select.** Rank servings that close the protein gap first, with lower calories first within that group. Rank partial matches next by most protein delivered, then lower calories. Break remaining ties by recipe name and stable recipe ID. Return at most three recipes. If none qualify, explain whether recipes are missing, candidate nutrition is incomplete, or no protein-providing serving fits the budget.
 4. **Present and log.** Show recipe name, one serving, kcal, protein, and the remaining gap after that serving. Provide **View recipe** and **Log this portion**. Open the existing one-serving log form with the recipe ID and local date. Load current recipe nutrition for the preview and require confirmation before recording anything.
-5. **Refresh.** Recalculate on app date rollover, return to Today after a recipe or goal edit, and after logging, editing, deleting, or undoing a meal. Suggestions require no network calls.
+5. **Refresh.** Recalculate on app date rollover, return to Today after a recipe or goal edit, and after logging, editing, or deleting a meal. Suggestions require no network calls.
 
 ## Implementation and acceptance
 

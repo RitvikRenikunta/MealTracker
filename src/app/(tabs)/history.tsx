@@ -30,7 +30,7 @@ export default function History() {
             onDaySelect={setSelection} />
           {result.status === 'error' && <StorageStatus status={result.status} retry={retry} />}
           <Text accessibilityRole="header" style={entryStyles.heading}>{formatDay(day)}</Text>
-          <MealDay day={day} onUndone={retry} />
+          <MealDay day={day} />
         </>
       )}
     </EntryScreen>

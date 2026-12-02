@@ -8,35 +8,27 @@ import { listMealsForDay, type Meal } from '../db/meals';
 import { useStorageQuery } from '../db/useStorageQuery';
 import { formatNumber } from '../nutrition';
 import { MealSuggestions } from './MealSuggestions';
-import { MealUndo } from './MealUndo';
 import {
   describeAmount, describeProgress, formatPortion, portionNutrition, summarizeIntake,
   type NutritionAmount, type TrackerKey,
 } from './nutrition';
 
-type Props = { day: string; showSettings?: boolean; showSuggestions?: boolean; onUndone?: () => void };
+type Props = { day: string; showSettings?: boolean; showSuggestions?: boolean };
 
-export function MealDay({ day, showSettings = false, showSuggestions = false, onUndone }: Props) {
+export function MealDay({ day, showSettings = false, showSuggestions = false }: Props) {
   const { result, retry } = useStorageQuery(useCallback(
     (database: SQLiteDatabase) => Promise.all([listMealsForDay(database, day), getGoals(database, day)]),
     [day],
   ));
 
-  function refreshAfterUndo() {
-    retry();
-    onUndone?.();
-  }
-
-  const notice = <MealUndo onUndone={refreshAfterUndo} />;
   if (result.status !== 'ready') {
-    return <>{notice}<StorageStatus status={result.status} retry={retry} /></>;
+    return <StorageStatus status={result.status} retry={retry} />;
   }
 
   const [meals, goals] = result.data;
   const totals = summarizeIntake(meals);
   return (
     <>
-      {notice}
       <DayProgress totals={totals} goals={goals} showSettings={showSettings} />
       <Action label="Log meal" href={{ pathname: '/meals/pick', params: { day } }} />
       <View style={styles.mealList}>

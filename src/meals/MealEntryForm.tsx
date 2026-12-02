@@ -7,7 +7,6 @@ import { useDatabase } from '../db/databaseContext';
 import { deleteMeal, logMeal, updateMeal, type Meal } from '../db/meals';
 import { useLocalDay } from '../hooks/useLocalDay';
 import { editableNumber, parseQuantity } from '../nutrition';
-import { useMealUndo } from './MealUndo';
 import { MonthCalendar } from './MonthCalendar';
 import { formatDay } from './calendar';
 import { describeAmount, portionNutrition, trackerKeys, type MealSnapshot, type PortionUnit } from './nutrition';
@@ -16,7 +15,6 @@ type Props = { snapshot: MealSnapshot } & ({ meal: Meal } | { recipeId: string; 
 
 export function MealEntryForm(props: Props) {
   const database = useDatabase();
-  const { setMealId } = useMealUndo();
   const today = useLocalDay();
   const meal = 'meal' in props ? props.meal : null;
   const date = 'day' in props ? props.day : props.meal.day;
@@ -68,9 +66,8 @@ export function MealEntryForm(props: Props) {
     try {
       if ('meal' in props) {
         await updateMeal(database, props.meal.id, day, portion);
-        setMealId(current => current === props.meal.id ? null : current);
       } else {
-        setMealId(await logMeal(database, props.recipeId, day, portion));
+        await logMeal(database, props.recipeId, day, portion);
       }
       close();
     } catch {
@@ -89,7 +86,6 @@ export function MealEntryForm(props: Props) {
     setError(null);
     try {
       await deleteMeal(database, id);
-      setMealId(current => current === id ? null : current);
       close();
     } catch {
       setError('Couldn’t delete the meal. Try again.');
