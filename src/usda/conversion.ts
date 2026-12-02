@@ -39,6 +39,19 @@ function normalizeUnit(value: string) {
   return value.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+export function standardUnitFactor(from: string, to: string) {
+  const fromKey = normalizeUnit(from);
+  const toKey = normalizeUnit(to);
+  if (fromKey && fromKey === toKey) return 1;
+  if ([fromKey, toKey].every(key => key === 'can' || key === 'cans')) return 1;
+  const source = units.get(fromKey);
+  const target = units.get(toKey);
+  if (!source || !target || source.dimension !== target.dimension) return null;
+  if (source.dimension === 'count' && source.unit !== target.unit &&
+      !([source.unit, target.unit].includes('egg') && [source.unit, target.unit].includes('piece'))) return null;
+  return source.factor / target.factor;
+}
+
 export function preparationKey(value: string) {
   return value.trim().toLowerCase().replace(/\s+/g, ' ');
 }

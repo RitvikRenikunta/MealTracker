@@ -7,11 +7,9 @@ import { Action, EntryScreen, FormError, StorageStatus, entryStyles } from '../.
 import { useDatabase } from '../../db/databaseContext';
 import { deleteRecipe, getRecipe } from '../../db/recipes';
 import { useStorageQuery } from '../../db/useStorageQuery';
-import { useLocalDay } from '../../hooks/useLocalDay';
 import { calculateBatchNutrition, formatNumber } from '../../nutrition';
 
 export default function RecipeDetail() {
-  const today = useLocalDay();
   const { id } = useLocalSearchParams<{ id: string }>();
   const database = useDatabase();
   const { result, retry } = useStorageQuery(useCallback((connection: SQLiteDatabase) => getRecipe(connection, id), [id]));
@@ -98,7 +96,8 @@ export default function RecipeDetail() {
               ))}
             </View>
           )}
-          <Action label="Log meal" disabled={deleting} href={{ pathname: '/meals/new', params: { recipeId: id, day: today } }} />
+          <Action label="Create meal" disabled={deleting}
+            href={{ pathname: '/inventory/[section]', params: { section: 'prepped', recipeId: recipe.id } }} />
           <Action label="Edit recipe" tone="secondary" disabled={deleting} href={{ pathname: '/recipes/[id]/edit', params: { id } }} />
           <Action label={deleting ? 'Deleting…' : 'Delete recipe'} tone="destructive" onPress={confirmDelete} disabled={deleting} />
           {deleteError && <FormError>Couldn’t delete the recipe. Try again.</FormError>}

@@ -12,7 +12,7 @@ import { editableNumber, parseQuantity } from '../nutrition';
 
 export type InventoryEntry =
   | { section: 'groceries'; item: GroceryItem | null }
-  | { section: 'prepped'; meal: PreppedMeal | null };
+  | { section: 'prepped'; meal: PreppedMeal | null; sourceRecipe?: RecipeSummary };
 
 type RecipeLink = Pick<RecipeSummary, 'id' | 'name'>;
 
@@ -21,10 +21,13 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
   const grocery = entry.section === 'groceries';
   const item = grocery ? entry.item : null;
   const meal = grocery ? null : entry.meal;
+  const sourceRecipe = grocery ? undefined : entry.sourceRecipe;
   const id = item?.id ?? meal?.id;
   const entryType = grocery ? 'grocery item' : 'prepped meal';
-  const [name, setName] = useState(item?.name ?? meal?.name ?? '');
-  const [amountText, setAmountText] = useState(() => editableNumber(item?.quantity ?? meal?.servings_on_hand));
+  const [name, setName] = useState(item?.name ?? meal?.name ?? sourceRecipe?.name ?? '');
+  const [amountText, setAmountText] = useState(() => editableNumber(
+    item?.quantity ?? meal?.servings_on_hand ?? sourceRecipe?.servings,
+  ));
   const [unit, setUnit] = useState(item?.unit ?? '');
   const [brand, setBrand] = useState(item?.brand ?? '');
   const [preparation, setPreparation] = useState(item?.preparation ?? '');
@@ -43,7 +46,10 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
     return () => { focused.current = false; };
   }, []));
 
-  const amount = parseQuantity(amountText, { allowZero: true });
+  const amount = parseQuantity(amountText, { allowZero: !sourceRecipe });
+  const amountError = sourceRecipe
+    ? 'Enter a serving amount greater than zero.'
+    : 'Enter a number or fraction of zero or more.';
   const validName = !!name.trim();
   const validUnit = !grocery || !!unit.trim();
   const editable = busy === null;
@@ -60,7 +66,7 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
       if (grocery) {
         await saveGroceryItem(database, { name, quantity: amount, unit, brand, preparation }, id);
       } else {
-        await savePreppedMeal(database, { name, servings_on_hand: amount, recipe_id: recipe?.id }, id);
+        await savePreppedMeal(database, { name, servings_on_hand: amount, recipe_id: sourceRecipe?.id ?? recipe?.id }, id);
       }
       close();
     } catch {
@@ -90,7 +96,8 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
 
   function close() {
     if (!focused.current) return;
-    if (router.canGoBack()) router.back();
+    if (sourceRecipe) router.dismissTo('/inventory');
+    else if (router.canGoBack()) router.back();
     else router.replace('/inventory');
   }
 
@@ -108,8 +115,9 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
         <Field label={grocery ? 'Ingredient name' : 'Dish name'} value={name} onChangeText={setName}
           editable={editable} error={attempted && !validName ? 'Enter a name.' : undefined} />
         <Field label={grocery ? 'Quantity on hand' : 'Servings on hand'} value={amountText}
-          onChangeText={setAmountText} editable={editable} placeholder="e.g. 0, 1.5 or 1/2" inputMode="text"
-          error={attempted && amount === null ? 'Enter a number or fraction of zero or more.' : undefined} />
+          onChangeText={setAmountText} editable={editable} placeholder={sourceRecipe ? 'e.g. 1.5 or 1/2' : 'e.g. 0, 1.5 or 1/2'}
+          inputMode="text" error={attempted && amount === null ? amountError : undefined} />
+        {sourceRecipe && <Text style={entryStyles.muted}>Linked recipe · {sourceRecipe.name}</Text>}
         {grocery && (
           <>
             <Field label="Unit" value={unit} onChangeText={setUnit} editable={editable}
@@ -121,7 +129,7 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
           </>
         )}
       </View>
-      {!grocery && (
+      {!grocery && !sourceRecipe && (
         <View style={entryStyles.card}>
           <Text accessibilityRole="header" style={entryStyles.heading}>Saved recipe (optional)</Text>
           <Text style={entryStyles.body}>{recipe?.name ?? 'No recipe linked'}</Text>
@@ -137,7 +145,8 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
         </View>
       )}
       {error && <FormError>{error}</FormError>}
-      <Action label={busy === 'save' ? 'Saving…' : 'Save stock'} onPress={save} disabled={!editable} />
+      <Action label={busy === 'save' ? 'Saving…' : sourceRecipe ? 'Add to Inventory' : 'Save stock'}
+        onPress={save} disabled={!editable} />
       {id && (
         <Action label={busy === 'delete' ? 'Deleting…' : `Delete ${entryType}`} tone="destructive"
           onPress={confirmRemoval} disabled={!editable} />

@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { isDayKey } from '../meals/calendar';
-import { portionNutrition, snapshotRecipe, type MealSnapshot, type Portion } from '../meals/nutrition';
+import { compareNutritionAmounts, portionInServings, portionNutrition, snapshotRecipe, type MealSnapshot, type Portion } from '../meals/nutrition';
 import { nutrients, type NutrientKey, type NutrientValues } from '../nutrition';
 import { runDatabaseOperation } from './operations';
 import type { RecipeSummary } from './recipes';
@@ -89,7 +89,37 @@ function validateMeal(day: string, snapshot: MealSnapshot, portion: Portion) {
   if (!portionNutrition(snapshot, portion)) throw new Error('A valid portion is required.');
 }
 
-export function logMeal(database: SQLiteDatabase, recipeId: string, day: string, portion: Portion) {
+export class InsufficientPreppedStockError extends Error {}
+
+// Called inside the meal log transaction and its database operation queue.
+async function deductPreppedStock(database: SQLiteDatabase, recipeId: string, servings: number, now: string) {
+  const stock = await database.getAllAsync<{ id: string; servings_on_hand: number }>(
+    `SELECT id, servings_on_hand FROM prepped_meals
+     WHERE recipe_id = ? AND servings_on_hand > 0 ORDER BY created_at, id`,
+    recipeId,
+  );
+  let remaining = servings;
+  for (const entry of stock) {
+    const comparison = compareNutritionAmounts(entry.servings_on_hand, remaining);
+    const balance = comparison > 0 ? entry.servings_on_hand - remaining : 0;
+    await database.runAsync(
+      'UPDATE prepped_meals SET servings_on_hand = ?, updated_at = ? WHERE id = ?',
+      balance, now, entry.id,
+    );
+    if (comparison >= 0) return;
+    remaining -= entry.servings_on_hand;
+    if (compareNutritionAmounts(servings - remaining, servings) === 0) return;
+  }
+  throw new InsufficientPreppedStockError('There aren’t enough prepped servings on hand.');
+}
+
+export function logMeal(
+  database: SQLiteDatabase,
+  recipeId: string,
+  day: string,
+  portion: Portion,
+  { consumePreppedStock = false } = {},
+) {
   return runDatabaseOperation(database, async () => {
     let id: string | undefined;
     await database.withTransactionAsync(async () => {
@@ -103,6 +133,11 @@ export function logMeal(database: SQLiteDatabase, recipeId: string, day: string,
       const snapshot = snapshotRecipe({ ...recipe, ingredients });
       validateMeal(day, snapshot, portion);
       const now = new Date().toISOString();
+      if (consumePreppedStock) {
+        const servings = portionInServings(snapshot, portion);
+        if (servings === null) throw new Error('A valid serving amount is required.');
+        await deductPreppedStock(database, recipeId, servings, now);
+      }
       const inserted = await database.getFirstAsync<{ id: string }>(
         `INSERT INTO meal_logs (
            id, recipe_id, local_date, portion_amount, portion_unit, recipe_name_snapshot,

@@ -39,6 +39,12 @@ export function portionNutrition(snapshot: MealSnapshot, portion: Portion): Batc
   return values.every(({ total }) => total === null || Number.isFinite(total)) ? values : null;
 }
 
+export function portionInServings(snapshot: MealSnapshot, portion: Portion) {
+  const servings = portion.unit === 'serving' ? portion.amount :
+    snapshot.cookedWeight === null ? NaN : portion.amount / snapshot.cookedWeight * snapshot.servings;
+  return Number.isFinite(servings) && servings > 0 ? servings : null;
+}
+
 export const trackerKeys = ['kcal', 'protein_g'] as const satisfies readonly NutrientKey[];
 export type TrackerKey = (typeof trackerKeys)[number];
 

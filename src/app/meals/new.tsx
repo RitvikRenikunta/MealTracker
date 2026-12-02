@@ -12,7 +12,7 @@ import { isDayKey } from '../../meals/calendar';
 import { snapshotRecipe } from '../../meals/nutrition';
 
 export default function NewMeal() {
-  const { recipeId, day } = useLocalSearchParams<{ recipeId?: string; day?: string }>();
+  const { recipeId, day, source } = useLocalSearchParams<{ recipeId?: string; day?: string; source?: string }>();
   const today = useLocalDay();
   const { result, retry } = useStorageQuery(useCallback(
     (database: SQLiteDatabase) => typeof recipeId === 'string' ? getRecipe(database, recipeId) : Promise.resolve(null),
@@ -24,7 +24,8 @@ export default function NewMeal() {
     <>
       <Stack.Screen options={{ title: 'Log meal' }} />
       {recipe ? (
-        <MealEntryForm key={recipe.id} recipeId={recipe.id} day={isDayKey(day) ? day : today} snapshot={snapshotRecipe(recipe)} />
+        <MealEntryForm key={recipe.id} recipeId={recipe.id} day={isDayKey(day) ? day : today}
+          snapshot={snapshotRecipe(recipe)} consumePreppedStock={source === 'prepped'} />
       ) : (
         <EntryScreen>
           {result.status === 'ready' ? <Text style={entryStyles.body}>This recipe couldn’t be found.</Text>

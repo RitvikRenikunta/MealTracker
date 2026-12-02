@@ -2,10 +2,11 @@ import { Text, View } from 'react-native';
 
 import { Action, StorageStatus, entryStyles } from '../components/EntryUI';
 import type { DailyGoals } from '../db/goals';
-import { listSuggestionRecipes } from '../db/recipes';
+import { loadSuggestionInputs } from '../db/suggestionInputs';
 import { useStorageQuery } from '../db/useStorageQuery';
 import { formatNumber } from '../nutrition';
 import { formatPortion, summarizeIntake } from './nutrition';
+import { createStockChecker, type StockAvailability } from './stock';
 import { getSuggestionBudget, rankMealSuggestions } from './suggestions';
 
 type BudgetState = ReturnType<typeof getSuggestionBudget>;
@@ -19,7 +20,7 @@ export function MealSuggestions({ day, totals, goals }: {
   return (
     <View style={entryStyles.group}>
       <Text accessibilityRole="header" style={entryStyles.heading}>Meal suggestions</Text>
-      {budget.status === 'ready' ? <SavedRecipeSuggestions day={day} budget={budget} /> : <SuggestionStatus budget={budget} />}
+      {budget.status === 'ready' ? <SavedRecipeSuggestions key={day} day={day} budget={budget} /> : <SuggestionStatus budget={budget} />}
     </View>
   );
 }
@@ -41,10 +42,11 @@ function SuggestionStatus({ budget }: { budget: Exclude<BudgetState, { status: '
 }
 
 function SavedRecipeSuggestions({ day, budget }: { day: string; budget: Extract<BudgetState, { status: 'ready' }> }) {
-  const { result, retry } = useStorageQuery(listSuggestionRecipes);
+  const { result, retry } = useStorageQuery(loadSuggestionInputs);
   if (result.status !== 'ready') return <StorageStatus status={result.status} retry={retry} />;
 
-  const ranking = rankMealSuggestions(result.data, budget);
+  const { recipes, ingredients, groceries, preppedMeals } = result.data;
+  const ranking = rankMealSuggestions(recipes, budget, createStockChecker(ingredients, groceries, preppedMeals));
   switch (ranking.status) {
     case 'noRecipes':
       return <Text style={entryStyles.muted}>Save a recipe to get meal suggestions.</Text>;
@@ -63,10 +65,15 @@ function SavedRecipeSuggestions({ day, budget }: { day: string; budget: Extract<
           <Text style={entryStyles.muted}>
             {suggestion.proteinStillNeeded === 0 ? 'Meets your protein goal' : `${formatNumber(suggestion.proteinStillNeeded)} g protein still to go`}
           </Text>
+          {suggestion.availability && <StockStatus availability={suggestion.availability} />}
           <View style={entryStyles.row}>
             <Action label="Log this portion" href={{
               pathname: '/meals/new',
-              params: { recipeId: suggestion.recipeId, day },
+              params: {
+                recipeId: suggestion.recipeId,
+                day,
+                source: suggestion.availability?.status === 'prepped' ? 'prepped' : undefined,
+              },
             }} />
             <Action label="View recipe" tone="secondary" href={{
               pathname: '/recipes/[id]', params: { id: suggestion.recipeId },
@@ -75,4 +82,16 @@ function SavedRecipeSuggestions({ day, budget }: { day: string; budget: Extract<
         </View>
       ));
   }
+}
+
+function StockStatus({ availability }: { availability: StockAvailability }) {
+  if (!('issues' in availability)) {
+    return <Text style={entryStyles.label}>{availability.status === 'prepped' ? 'Already prepped' : 'Ready to cook'}</Text>;
+  }
+  return (
+    <View style={entryStyles.group}>
+      <Text style={entryStyles.label}>{availability.status === 'check' ? 'Check inventory' : 'Missing ingredients'}</Text>
+      {availability.issues.map((issue, index) => <Text key={index} style={entryStyles.body}>{issue}</Text>)}
+    </View>
+  );
 }

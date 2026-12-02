@@ -2,6 +2,7 @@ import type { DailyGoals } from '../db/goals';
 import {
   compareNutritionAmounts, portionNutrition, type MealSnapshot, type NutritionAmount, type TrackerKey,
 } from './nutrition';
+import type { StockAvailability } from './stock';
 
 const suggestedPortion = { amount: 1, unit: 'serving' } as const;
 type Budget = { remainingCalories: number; proteinGap: number };
@@ -15,6 +16,7 @@ type Suggestion = {
   kcal: number;
   protein: number;
   proteinStillNeeded: number;
+  availability?: StockAvailability;
 };
 
 export function getSuggestionBudget(totals: Record<TrackerKey, NutritionAmount>, goals: DailyGoals | null) {
@@ -34,7 +36,15 @@ export function getSuggestionBudget(totals: Record<TrackerKey, NutritionAmount>,
   } as const;
 }
 
+function stockPriority(availability: StockAvailability | undefined) {
+  if (availability?.status === 'prepped') return 0;
+  if (availability?.status === 'cook') return 1;
+  return 2;
+}
+
 function compareSuggestions(left: Suggestion, right: Suggestion) {
+  const stockOrder = stockPriority(left.availability) - stockPriority(right.availability);
+  if (stockOrder !== 0) return stockOrder;
   const leftMeetsGoal = left.proteinStillNeeded === 0;
   const rightMeetsGoal = right.proteinStillNeeded === 0;
   if (leftMeetsGoal !== rightMeetsGoal) return leftMeetsGoal ? -1 : 1;
@@ -42,7 +52,11 @@ function compareSuggestions(left: Suggestion, right: Suggestion) {
   return left.kcal - right.kcal || left.name.localeCompare(right.name) || left.recipeId.localeCompare(right.recipeId);
 }
 
-export function rankMealSuggestions(recipes: readonly SuggestionRecipe[], budget: Budget) {
+export function rankMealSuggestions(
+  recipes: readonly SuggestionRecipe[],
+  budget: Budget,
+  checkStock?: (recipe: SuggestionRecipe) => StockAvailability,
+) {
   const ranked: Suggestion[] = [];
   let hasCompleteRecipe = false;
 
@@ -62,10 +76,13 @@ export function rankMealSuggestions(recipes: readonly SuggestionRecipe[], budget
     ranked.push({
       recipeId: recipe.id, name: recipe.name, servings: suggestedPortion.amount, kcal, protein,
       proteinStillNeeded: compareNutritionAmounts(protein, budget.proteinGap) >= 0 ? 0 : budget.proteinGap - protein,
+      ...(checkStock && { availability: checkStock(recipe) }),
     });
   }
 
-  if (ranked.length) return { status: 'ready', suggestions: ranked.sort(compareSuggestions).slice(0, 3) } as const;
+  if (ranked.length) {
+    return { status: 'ready', suggestions: ranked.sort(compareSuggestions).slice(0, 3) } as const;
+  }
   if (!recipes.length) return { status: 'noRecipes' } as const;
   if (!hasCompleteRecipe) return { status: 'incompleteRecipes' } as const;
   return { status: 'noFit' } as const;

@@ -43,6 +43,12 @@ export function listRecipes(database: SQLiteDatabase, search = '') {
   ));
 }
 
+export function getRecipeSummary(database: SQLiteDatabase, id: string) {
+  return runDatabaseOperation(database, () => database.getFirstAsync<RecipeSummary>(
+    'SELECT id, name, servings FROM recipes WHERE id = ?', id,
+  ));
+}
+
 export function listSuggestionRecipes(database: SQLiteDatabase) {
   return runDatabaseOperation(database, async (): Promise<SuggestionRecipe[]> => {
     const rows = await database.getAllAsync<RecipeSummary & {

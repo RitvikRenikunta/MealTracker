@@ -1,6 +1,6 @@
 # MealTracker Phase 1 implementation spec
 
-This spec expands Phase 1 of the [implementation plan](./MEALTRACKER_PLAN.md). On an iPhone, a user can set a calorie cap and protein minimum, save a recipe with exact ingredient measurements, log the portion they ate, and review their intake by calendar date. All Phase 1 features work offline after installation. Ingredient lookup and meal suggestions start in Phase 2. Workouts and backup start in Phase 3.
+This spec expands Phase 1 of the [implementation plan](./MEALTRACKER_PLAN.md). On an iPhone, a user can set a calorie cap and protein minimum, save a recipe with exact ingredient measurements, log the portion they ate, and review their intake by calendar date. All Phase 1 features work offline after installation. Ingredient lookup and meal suggestions start in Phase 2. Cooking inventory starts in Phase 3. Workouts and backup start in Phase 4.
 
 ## Screens and behavior
 

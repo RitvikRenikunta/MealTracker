@@ -1,6 +1,6 @@
 # MealTracker implementation plan
 
-Build an iPhone-first app where users save recipes with exact measurements, log the portions they eat, and track their daily calorie and protein targets. Develop on Windows with React Native, Expo SDK 58, Expo Router, and TypeScript. Store personal data on the device using Expo SQLite. Phase 2 completes the first release feature set. Phase 3 adds workouts, backup, and beta distribution.
+Build an iPhone-first app where users save recipes with exact measurements, log the portions they eat, and track their daily calorie and protein targets. Develop on Windows with React Native, Expo SDK 58, Expo Router, and TypeScript. Store personal data on the device using Expo SQLite. Phase 2 completes the core meal tracking and lookup features. Phase 3 adds cooking inventory. Phase 4 adds workouts, backup, and beta distribution.
 
 ## Phase 1 — Recipes, goals, and daily logging
 
@@ -40,19 +40,39 @@ Build an iPhone-first app where users save recipes with exact measurements, log 
 - With 450 kcal remaining and 30 g protein to go, a 430 kcal portion with 32 g protein ranks ahead of a 380 kcal portion with 24 g protein. A 460 kcal portion is excluded. If the first portion is unavailable, the second can appear with `6 g still to go`.
 - Selecting a suggestion pre-fills the log form. The user confirms the entry before the tracker changes.
 
-## Phase 3 (P1) — Workouts, backup, and iPhone beta
+## Phase 3 — Cooking inventory
+
+See the [Phase 3 implementation spec](./PHASE_3_IMPLEMENTATION.md).
+
+### Requirements
+
+1. **Inventory tab.** Add a tab alongside Today, Recipes, and History with two sections. **Groceries / Items** shows cooking ingredients with names, quantities, and units, such as `6 eggs` or `1.5 cups of rice`. **Prepped Meals** shows already-prepared dishes and the number of servings on hand, such as `3 servings of chili`. Show an in-stock count for each section.
+2. **Stock updates.** Let users add, edit, and remove entries in both sections. Require a name and a finite quantity of zero or more. Use the grocery's chosen unit or servings for a prepped meal. Support whole and fractional amounts, including half a serving. Let users optionally link a prepped meal to a saved recipe for nutrition-based suggestions. Mark entries at zero as **Out of stock**. Logging an **Already prepped** suggestion deducts the logged portion from the linked stock. Users can also adjust quantities in Inventory.
+3. **Offline storage.** Add separate grocery and prepped meal tables through a migration in the existing SQLite database. Store grocery quantities with their units and prepped meals with their serving counts and optional recipe links. Both sections must work offline, including after restarting the app.
+4. **Inventory-aware meal suggestions.** Keep the remaining calorie budget and protein gap from Phase 2. For each eligible recipe, check for at least one prepped serving linked to the recipe and whether groceries cover the ingredients for one serving. Use compatible units and a food-specific conversion where needed. Show up to three eligible recipes, with **Already prepped** first and **Ready to cook** next. Fill any remaining slots with eligible recipes and show missing quantities or measurements to check. Keep the existing nutrition ranking within each group. Refresh suggestions after an inventory update.
+
+### Acceptance criteria
+
+- Add `6 eggs`, `1.5 cups of rice`, and `3 servings of chili`. Inventory shows two in-stock grocery items and one in-stock prepped meal, with the quantities in their respective sections.
+- Change eggs to zero. The row shows **Out of stock**, and the count drops to one. Restock eggs and confirm the count returns to two.
+- Edit or remove entries while offline. Restart the app and confirm both sections persist with their updated quantities and counts.
+- With two eggs in stock, a recipe that needs two eggs per serving is ready to make. Reduce stock to one egg and confirm the suggestion shows `1 egg short` if no fully stocked recipe fits. Restore the stock and confirm the suggestion refreshes.
+- A fully stocked recipe that exceeds the remaining calorie budget is excluded. If stock is measured in grams and the recipe uses cups, use a food-specific conversion or flag the amount for confirmation.
+- Link prepped chili to its saved recipe and leave one serving in stock. If its nutrition fits today's goals, it can appear as **Already prepped** even when the chili ingredients are out of stock. Reduce the prepped stock to half a serving and confirm the one-serving suggestion reflects grocery availability.
+
+## Phase 4 (P1) — Workouts, backup, and iPhone beta
 
 ### Requirements
 
 1. **Workout log.** Let users add, edit, and delete a workout with its local date, activity, duration, and optional estimated calories burned. Show workouts on Today and on the corresponding date in History.
 2. **Calorie adjustment.** Keep workout adjustments off by default. When enabled for a day, add that day's recorded workout calorie estimates to its base calorie cap. Show the base cap, workout adjustment, and adjusted cap. Use the adjusted cap for calorie progress and suggestions. Workout edits update the adjustment for the workout date. Keep the calorie adjustment setting for earlier dates so a settings change only takes effect from its effective date.
-3. **Backup and restore.** Export recipes, ingredients and nutrition, goals, meal logs, workouts, and adjustment settings to a user-shareable JSON file with a schema version. Validate an import before writing. Ask for confirmation before replacing local records and apply the import as one transaction so a failed import preserves existing data.
+3. **Backup and restore.** Export recipes, ingredients and nutrition, goals, meal logs, inventory, workouts, and adjustment settings to a user-shareable JSON file with a schema version. Validate an import before writing. Ask for confirmation before replacing local records and apply the import as one transaction so a failed import preserves existing data.
 4. **iPhone distribution.** Set the iOS bundle identifier and configure EAS Build profiles for development and production. Use a cloud development build from Windows for physical-iPhone testing. Use EAS Submit to upload the production build to App Store Connect for TestFlight once the Apple Developer Program account and signing access are available.
 
 ### Acceptance criteria
 
 - A 300 kcal workout leaves a 2,000 kcal cap at 2,000 kcal with adjustment off. With adjustment on, the cap shows 2,300 kcal and the protein target stays the same. Removing the workout restores the 2,000 kcal cap.
-- Export a populated database, restore it to a fresh install, and confirm recipes, historical totals, targets, and workouts match. An invalid backup leaves the current records intact.
+- Export a populated database, restore it to a fresh install, and confirm recipes, historical totals, targets, inventory quantities, and workouts match. An invalid backup leaves the current records intact.
 - Install the TestFlight build on a physical iPhone and complete the full flow from setting goals and saving a recipe through logging a meal, reviewing History, and recording a workout.
 
 ## Checks for each phase

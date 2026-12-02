@@ -4,14 +4,14 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Action, EntryScreen, Field, FormError, entryStyles } from '../components/EntryUI';
 import { useDatabase } from '../db/databaseContext';
-import { deleteMeal, logMeal, updateMeal, type Meal } from '../db/meals';
+import { deleteMeal, InsufficientPreppedStockError, logMeal, updateMeal, type Meal } from '../db/meals';
 import { useLocalDay } from '../hooks/useLocalDay';
 import { editableNumber, parseQuantity } from '../nutrition';
 import { MonthCalendar } from './MonthCalendar';
 import { formatDay } from './calendar';
-import { describeAmount, portionNutrition, trackerKeys, type MealSnapshot, type PortionUnit } from './nutrition';
+import { describeAmount, formatPortion, portionInServings, portionNutrition, trackerKeys, type MealSnapshot, type PortionUnit } from './nutrition';
 
-type Props = { snapshot: MealSnapshot } & ({ meal: Meal } | { recipeId: string; day: string });
+type Props = { snapshot: MealSnapshot } & ({ meal: Meal } | { recipeId: string; day: string; consumePreppedStock?: boolean });
 
 export function MealEntryForm(props: Props) {
   const database = useDatabase();
@@ -37,6 +37,8 @@ export function MealEntryForm(props: Props) {
   const amount = parseQuantity(amountText);
   const portion = amount === null ? null : { amount, unit };
   const preview = portion ? portionNutrition(snapshot, portion) : null;
+  const consumePreppedStock = !('meal' in props) && props.consumePreppedStock;
+  const stockServings = consumePreppedStock && portion ? portionInServings(snapshot, portion) : null;
 
   function chooseUnit(next: PortionUnit) {
     if (unit === next) return;
@@ -67,11 +69,13 @@ export function MealEntryForm(props: Props) {
       if ('meal' in props) {
         await updateMeal(database, props.meal.id, day, portion);
       } else {
-        await logMeal(database, props.recipeId, day, portion);
+        await logMeal(database, props.recipeId, day, portion, { consumePreppedStock: props.consumePreppedStock });
       }
       close();
-    } catch {
-      setError('Couldn’t save the meal. Your changes are still in the form.');
+    } catch (error) {
+      setError(error instanceof InsufficientPreppedStockError
+        ? 'There aren’t enough prepped servings on hand. Enter a smaller portion or update Inventory.'
+        : 'Couldn’t save the meal. Your changes are still in the form.');
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -144,6 +148,11 @@ export function MealEntryForm(props: Props) {
             <Text key={value.key} style={entryStyles.body}>{value.label} · {describeAmount(value, value.unit)}</Text>
           ))}
         </View>
+      )}
+      {stockServings !== null && (
+        <Text style={entryStyles.body}>
+          Logging this meal deducts {formatPortion({ amount: stockServings, unit: 'serving' })} from Prepped Meals.
+        </Text>
       )}
       {error && <FormError>{error}</FormError>}
       <Action label={busy === 'save' ? 'Saving…' : meal ? 'Save changes' : 'Log meal'} onPress={save} disabled={busy !== null} />

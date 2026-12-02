@@ -18,13 +18,16 @@ const hook = registerHooks({
 });
 const { getGoals, saveGoals } = await import('../src/db/goals.ts');
 const { deleteGroceryItem, getGroceryItem, listGroceryItems, saveGroceryItem } = await import('../src/db/groceryItems.ts');
-const { listMealsForDay, logMeal, deleteMeal, getMeal } = await import('../src/db/meals.ts');
+const { listMealsForDay, logMeal, deleteMeal, getMeal, InsufficientPreppedStockError } = await import('../src/db/meals.ts');
 const { migrateDatabase } = await import('../src/db/migrations.ts');
 const { deletePreppedMeal, getPreppedMeal, listPreppedMeals, savePreppedMeal } = await import('../src/db/preppedMeals.ts');
 const { deleteRecipe, getRecipe, listSuggestionRecipes, saveRecipe } = await import('../src/db/recipes.ts');
+const { loadSuggestionInputs } = await import('../src/db/suggestionInputs.ts');
 const { portionNutrition, snapshotRecipe, summarizeIntake } = await import('../src/meals/nutrition.ts');
+const { createStockChecker } = await import('../src/meals/stock.ts');
 const { getSuggestionBudget, rankMealSuggestions } = await import('../src/meals/suggestions.ts');
 const { parseQuantity } = await import('../src/nutrition.ts');
+const { resolveFood } = await import('../src/usda/conversion.ts');
 hook.deregister();
 
 const goals = { effective_date: '2026-12-01', calorie_cap_kcal: 2000, protein_min_g: 130 };
@@ -270,4 +273,202 @@ test('stock entry accepts zero and fractional amounts while meal portions still 
   }
   assert.equal(parseQuantity('0'), null);
   assert.equal(parseQuantity('1/2'), 0.5);
+});
+
+const stock = (name, quantity, unit, details = {}) => ({
+  name, quantity, unit, brand: null, preparation: null, ...details,
+});
+const checkStock = (requirements, groceries, servings = 1) =>
+  createStockChecker(new Map([['recipe', requirements]]), groceries, [])({ id: 'recipe', servings });
+
+test('puts prepped recipes first and fills the remaining slots with eligible unprepped recipes', () => {
+  const recipes = [
+    candidate('first', 'First', 100, 45),
+    candidate('second', 'Second', 110, 45),
+    candidate('third', 'Third', 120, 45),
+    candidate('cook', 'Cook', 300, 45),
+    candidate('prepped', 'Prepped', 400, 45),
+    candidate('over-cap', 'Too big', 451, 90),
+    candidate('incomplete', 'Incomplete', 150, null),
+  ];
+  const required = new Map(recipes.map(recipe => [
+    recipe.id, [stock(recipe.id === 'cook' ? 'Tofu' : 'Eggs', 1, 'each')],
+  ]));
+  const prepped = ['prepped', 'prepped', 'over-cap', 'incomplete'].map(recipe_id => ({ recipe_id, servings_on_hand: 0.5 }));
+  prepped.push({ recipe_id: 'over-cap', servings_on_hand: 1 }, { recipe_id: 'incomplete', servings_on_hand: 1 });
+  const available = rankMealSuggestions(recipes, budget, createStockChecker(required, [stock(' tofu ', 1, 'pieces')], prepped));
+  assert.deepEqual(available.suggestions.map(({ recipeId, servings, availability }) => [recipeId, servings, availability.status]),
+    [['prepped', 1, 'prepped'], ['cook', 1, 'cook'], ['first', 1, 'shortage']]);
+
+  const preppedOnly = rankMealSuggestions(recipes, budget, createStockChecker(required, [], prepped));
+  assert.deepEqual(preppedOnly.suggestions.map(({ recipeId }) => recipeId), ['prepped', 'first', 'second']);
+
+  const fallback = rankMealSuggestions(recipes, budget, createStockChecker(required, [], []));
+  assert.deepEqual(fallback.suggestions.map(({ recipeId, availability }) => [recipeId, availability.status]),
+    [['first', 'shortage'], ['second', 'shortage'], ['third', 'shortage']]);
+});
+
+test('combines compatible stock and reserves shared stock once across repeated and brand-specific requirements', () => {
+  assert.deepEqual(checkStock(
+    [stock('Eggs', 2, 'eggs'), stock(' eggs ', 2, 'each')],
+    [stock('EGGS', 1, 'each')],
+    2,
+  ), { status: 'shortage', issues: ['1 egg short'] });
+  assert.equal(checkStock(
+    [stock('Flour', 0.5, 'kg')],
+    [stock('flour', 0.1, 'kg'), stock('flour', 150, 'grams')],
+    2,
+  ).status, 'cook');
+  const tomatoes = [stock('Tomatoes', 1, 'can'), stock('Tomatoes', 1, 'can', { brand: 'Target Brand' })];
+  const brandA = stock('tomatoes', 1, 'cans', { brand: ' target brand ' });
+  const brandB = stock('tomatoes', 1, 'can', { brand: 'Other' });
+  assert.equal(checkStock(tomatoes, [brandA, brandB]).status, 'cook');
+  assert.equal(checkStock(tomatoes, [brandA]).status, 'shortage');
+  assert.match(checkStock([tomatoes[1]], [stock('tomatoes', 1, 'can')]).issues[0], /Check brand/);
+});
+
+const riceFood = {
+  fdcId: 17, description: 'Rice, cooked', dataType: 'Foundation', brand: null, preparation: null,
+  fetchedAt: '2026-12-01T00:00:00.000Z', basis: { amount: 100, unit: 'g', kind: 'per100' },
+  nutrients: { kcal: 130, protein_g: 2.7, fiber_g: null, fat_g: null, carbs_g: null },
+  portions: [
+    { label: 'cup', amount: 1, measure: 'cup', modifier: null, equivalent: 160, unit: 'g' },
+    { label: 'cup, packed', amount: 1, measure: 'cup', modifier: 'packed', equivalent: 190, unit: 'g' },
+  ],
+};
+
+test('uses applicable saved food conversions and flags ambiguous units or preparation', () => {
+  const rice = stock('Rice', 1, 'cup', { preparation: 'cooked' });
+  const cooked = stock('rice', 80, 'g', { preparation: ' cooked ' });
+  const ambiguous = checkStock([rice], [cooked], 2);
+  assert.equal(ambiguous.status, 'check');
+  assert.match(ambiguous.issues[0], /Check measurement for Rice: 0.5 cup still needed, stock saved in g/);
+  const { source } = resolveFood(riceFood, { quantity: '1', unit: 'cup', preparation: 'cooked' }, { method: 'portion', index: 0 });
+  const linked = { ...rice, foodSource: source };
+  assert.equal(checkStock([linked], [cooked], 2).status, 'cook');
+  assert.equal(checkStock([linked], [stock('rice', 80, 'g', { preparation: 'raw' })], 2).status, 'shortage');
+  assert.equal(checkStock([linked], [stock('rice', 80, 'g')], 2).status, 'check');
+  const branded = { ...linked, brand: 'Brand A', foodSource: { ...source, food: { ...riceFood, brand: 'Brand B' } } };
+  assert.equal(checkStock([branded], [{ ...cooked, brand: 'Brand A' }], 2).status, 'check');
+  const mixed = checkStock([stock('Rice', 80, 'g')], [
+    stock('Rice', 40, 'g', { preparation: 'raw' }), stock('Rice', 40, 'g', { preparation: 'cooked' }),
+  ]);
+  assert.equal(mixed.status, 'check');
+  assert.match(mixed.issues[0], /Check preparation/);
+  assert.equal(checkStock([linked], [stock('rice', 0.25, 'cup', { preparation: 'cooked' }), { ...cooked, quantity: 40 }], 2).status, 'cook');
+  assert.match(checkStock([linked, linked], [cooked], 2).issues[0], /0.5 cup of Rice short/);
+
+  const weighed = stock('Rice', 160, 'g', { preparation: 'cooked' });
+  const savedCup = stock('rice', 1, 'cup', { preparation: 'cooked' });
+  const resolveWeight = food => ({
+    ...weighed, foodSource: resolveFood(food, { quantity: '160', unit: 'g', preparation: 'cooked' }, null).source,
+  });
+  assert.equal(checkStock([resolveWeight(riceFood)], [savedCup]).status, 'check');
+  assert.equal(checkStock([resolveWeight({ ...riceFood, portions: riceFood.portions.slice(0, 1) })], [savedCup]).status, 'cook');
+});
+
+test('reads suggestion inputs in four SQLite queries and reflects updated stock and current recipe nutrition', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    let queries = 0;
+    const database = useSQLite(native, () => { queries += 1; });
+    await migrateDatabase(database);
+    const recipe = { ...recipeInput('Eggs', 300, 35), ingredients: [
+      { ...ingredient(300, 35), ...stock('Eggs', 2, 'eggs'), quantity_text: '2' },
+    ] };
+    const id = await saveRecipe(database, recipe);
+    const meal = { name: 'Boiled eggs', recipe_id: id, servings_on_hand: 1 };
+    const mealId = await savePreppedMeal(database, meal);
+    async function suggestion() {
+      const before = queries;
+      const { recipes, ingredients, groceries, preppedMeals } = await loadSuggestionInputs(database);
+      assert.equal(queries - before, 4);
+      return rankMealSuggestions(recipes, budget, createStockChecker(ingredients, groceries, preppedMeals)).suggestions[0];
+    }
+    assert.equal((await suggestion()).availability.status, 'prepped');
+    await savePreppedMeal(database, { ...meal, servings_on_hand: 0.5 }, mealId);
+    await savePreppedMeal(database, { name: 'Unlinked', servings_on_hand: 5 });
+    const eggs = stock(' eggs ', 2, 'each');
+    const eggsId = await saveGroceryItem(database, eggs);
+    assert.equal((await suggestion()).availability.status, 'cook');
+    await savePreppedMeal(database, meal, mealId);
+    assert.equal((await suggestion()).availability.status, 'prepped');
+    await savePreppedMeal(database, { ...meal, servings_on_hand: 0.5 }, mealId);
+    await saveGroceryItem(database, { ...eggs, quantity: 1 }, eggsId);
+    assert.deepEqual((await suggestion()).availability, { status: 'shortage', issues: ['1 egg short'] });
+    await saveRecipe(database, { ...recipe, ingredients: [{ ...recipe.ingredients[0], kcal: 310 }] }, id);
+    assert.equal((await suggestion()).kcal, 310);
+
+    const rice = stock('Rice', 1, 'cup', { preparation: 'cooked' });
+    const { source, values } = resolveFood(riceFood, {
+      quantity: '1', unit: rice.unit, preparation: rice.preparation,
+    }, { method: 'portion', index: 0 });
+    const riceId = await saveRecipe(database, {
+      ...recipeInput('Cooked rice', 104, 2.16), servings: 2,
+      ingredients: [{ ...rice, ...values, quantity_text: '1', foodSource: source }],
+    });
+    await saveGroceryItem(database, stock('Rice', 80, 'g', { preparation: 'cooked' }));
+    const current = await suggestion();
+    assert.equal(current.recipeId, riceId);
+    assert.equal(current.availability.status, 'cook');
+  } finally {
+    native.close();
+  }
+});
+
+test('deducts the confirmed portions from the oldest linked stock, including gram entries', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const id = await saveRecipe(database, { ...recipeInput('Chili', 600, 60), servings: 2, cooked_weight_g: 400 });
+    const oldStock = await savePreppedMeal(database, { name: 'Older chili', recipe_id: id, servings_on_hand: 0.5 });
+    const newStock = await savePreppedMeal(database, { name: 'New chili', recipe_id: id, servings_on_hand: 1.5 });
+    const unrelatedStock = await savePreppedMeal(database, { name: 'Unlinked chili', servings_on_hand: 5 });
+    await database.runAsync('UPDATE prepped_meals SET created_at = ? WHERE id = ?', '2026-01-01T00:00:00Z', oldStock);
+    const day = goals.effective_date;
+    const fromStock = { consumePreppedStock: true };
+    const logId = await logMeal(database, id, day, { amount: 0.75, unit: 'serving' }, fromStock);
+    assert.deepEqual((await getMeal(database, logId)).portion, { amount: 0.75, unit: 'serving' });
+    assert.equal((await getPreppedMeal(database, oldStock)).servings_on_hand, 0);
+    assert.equal((await getPreppedMeal(database, newStock)).servings_on_hand, 1.25);
+
+    await logMeal(database, id, day, { amount: 75, unit: 'g' }, fromStock);
+    assert.equal((await getPreppedMeal(database, newStock)).servings_on_hand, 0.875);
+    assert.equal((await getPreppedMeal(database, unrelatedStock)).servings_on_hand, 5);
+    await logMeal(database, id, day, { amount: 1, unit: 'serving' });
+    assert.equal((await getPreppedMeal(database, newStock)).servings_on_hand, 0.875);
+    assert.equal((await listMealsForDay(database, day)).length, 3);
+  } finally {
+    native.close();
+  }
+});
+
+test('rolls back stock on a failed log and rechecks availability for competing logs', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const recipeId = await saveRecipe(database, recipeInput('Chili', 300, 30));
+    const stockId = await savePreppedMeal(database, { name: 'Chili', recipe_id: recipeId, servings_on_hand: 1 });
+    const day = goals.effective_date;
+    const log = () => logMeal(database, recipeId, day, { amount: 0.75, unit: 'serving' }, { consumePreppedStock: true });
+    await database.execAsync(`
+      CREATE TRIGGER reject_meal BEFORE INSERT ON meal_logs
+      BEGIN SELECT RAISE(ABORT, 'Meal write failed'); END;
+    `);
+    await assert.rejects(log, /Meal write failed/);
+    assert.equal((await getPreppedMeal(database, stockId)).servings_on_hand, 1);
+    assert.deepEqual(await listMealsForDay(database, day), []);
+    await database.execAsync('DROP TRIGGER reject_meal');
+
+    const [first, second] = await Promise.allSettled([log(), log()]);
+    assert.equal(first.status, 'fulfilled');
+    assert.equal(second.status, 'rejected');
+    assert.ok(second.reason instanceof InsufficientPreppedStockError);
+    assert.equal((await getPreppedMeal(database, stockId)).servings_on_hand, 0.25);
+    assert.equal((await listMealsForDay(database, day)).length, 1);
+  } finally {
+    native.close();
+  }
 });
