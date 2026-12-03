@@ -131,6 +131,58 @@ const migrations = [
 
     CREATE INDEX workouts_local_date_created_at ON workouts (local_date, created_at, id);
   `,
+  `
+    ALTER TABLE meal_logs ADD COLUMN local_time TEXT
+      CHECK (local_time IS NULL OR (local_time GLOB '[0-2][0-9]:[0-5][0-9]' AND local_time < '24:00'));
+
+    DROP INDEX meal_logs_local_date_created_at;
+    CREATE INDEX meal_logs_local_date_local_time ON meal_logs (local_date, local_time, created_at DESC, id DESC);
+  `,
+  `
+    CREATE TABLE meal_logs_required_time (
+      id TEXT PRIMARY KEY,
+      recipe_id TEXT REFERENCES recipes(id) ON DELETE SET NULL,
+      local_date TEXT NOT NULL CHECK (date(local_date, '+0 days') IS local_date),
+      portion_amount REAL NOT NULL CHECK (portion_amount > 0),
+      portion_unit TEXT NOT NULL CHECK (portion_unit IN ('serving', 'g')),
+      recipe_name_snapshot TEXT NOT NULL CHECK (length(trim(recipe_name_snapshot)) > 0),
+      batch_servings_snapshot REAL NOT NULL CHECK (batch_servings_snapshot > 0),
+      batch_weight_g_snapshot REAL CHECK (batch_weight_g_snapshot > 0),
+      batch_kcal_snapshot REAL CHECK (batch_kcal_snapshot >= 0),
+      batch_protein_g_snapshot REAL CHECK (batch_protein_g_snapshot >= 0),
+      batch_fiber_g_snapshot REAL CHECK (batch_fiber_g_snapshot >= 0),
+      batch_fat_g_snapshot REAL CHECK (batch_fat_g_snapshot >= 0),
+      batch_carbs_g_snapshot REAL CHECK (batch_carbs_g_snapshot >= 0),
+      kcal_complete INTEGER NOT NULL CHECK (kcal_complete IN (0, 1)),
+      protein_complete INTEGER NOT NULL CHECK (protein_complete IN (0, 1)),
+      fiber_complete INTEGER NOT NULL CHECK (fiber_complete IN (0, 1)),
+      fat_complete INTEGER NOT NULL CHECK (fat_complete IN (0, 1)),
+      carbs_complete INTEGER NOT NULL CHECK (carbs_complete IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'recipe' CHECK (source IN ('recipe', 'ate_out')),
+      local_time TEXT NOT NULL CHECK (local_time GLOB '[0-2][0-9]:[0-5][0-9]' AND local_time < '24:00'),
+      CHECK (portion_unit = 'serving' OR batch_weight_g_snapshot IS NOT NULL),
+      CHECK (kcal_complete = 0 OR batch_kcal_snapshot IS NOT NULL),
+      CHECK (protein_complete = 0 OR batch_protein_g_snapshot IS NOT NULL),
+      CHECK (fiber_complete = 0 OR batch_fiber_g_snapshot IS NOT NULL),
+      CHECK (fat_complete = 0 OR batch_fat_g_snapshot IS NOT NULL),
+      CHECK (carbs_complete = 0 OR batch_carbs_g_snapshot IS NOT NULL)
+    ) STRICT;
+
+    INSERT INTO meal_logs_required_time
+      SELECT id, recipe_id, local_date, portion_amount, portion_unit, recipe_name_snapshot,
+        batch_servings_snapshot, batch_weight_g_snapshot, batch_kcal_snapshot, batch_protein_g_snapshot,
+        batch_fiber_g_snapshot, batch_fat_g_snapshot, batch_carbs_g_snapshot, kcal_complete, protein_complete,
+        fiber_complete, fat_complete, carbs_complete, created_at, updated_at, source,
+        COALESCE(local_time, strftime('%H:%M', created_at, 'localtime'), '00:00')
+      FROM meal_logs;
+
+    DROP TABLE meal_logs;
+    ALTER TABLE meal_logs_required_time RENAME TO meal_logs;
+    CREATE INDEX meal_logs_local_date_local_time ON meal_logs (local_date, local_time, created_at DESC, id DESC);
+    CREATE INDEX meal_logs_recipe_id_created_at ON meal_logs (recipe_id, created_at);
+  `,
 ];
 
 export async function migrateDatabase(database: SQLiteDatabase) {

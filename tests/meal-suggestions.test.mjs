@@ -67,6 +67,39 @@ test('recipe details use the latest linked consumption date, including after mea
     native.close();
   }
 });
+
+test('requires a valid meal time and sorts recipe and ate-out meals earliest first', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const day = '2026-12-02';
+    const nextDay = '2026-12-03';
+    const recipeId = await saveRecipe(database, recipeInput('Chili', 400, 30));
+    const portion = { amount: 1, unit: 'serving' };
+    const lunch = { day, name: 'Lunch out', values: ingredient(450, 30) };
+    await assert.rejects(logMeal(database, recipeId, day, portion, { time: '24:00' }), /valid local meal time/);
+    await assert.rejects(saveAteOutMeal(database, { ...lunch, time: '12:60' }), /valid local meal time/);
+
+    const dinner = await logMeal(database, recipeId, day, portion, { time: '18:30' });
+    const out = await saveAteOutMeal(database, { ...lunch, time: '12:15' });
+    const breakfast = await logMeal(database, recipeId, day, portion, { time: '07:00' });
+    const defaultTimeId = await logMeal(database, recipeId, nextDay, portion);
+    assert.match((await getMeal(database, defaultTimeId)).time, /^(?:[01]\d|2[0-3]):[0-5]\d$/);
+    await assert.rejects(database.runAsync('UPDATE meal_logs SET local_time = NULL WHERE id = ?', dinner), /NOT NULL/);
+    await updateMeal(database, dinner, day, portion);
+    assert.deepEqual((await listMealsForDay(database, day)).map(({ id, time }) => [id, time]), [
+      [breakfast, '07:00'], [out, '12:15'], [dinner, '18:30'],
+    ]);
+
+    await updateMeal(database, breakfast, day, portion, '19:00');
+    await saveAteOutMeal(database, { ...lunch, day: nextDay, time: '00:00' }, { id: out });
+    assert.deepEqual((await listMealsForDay(database, day)).map(({ id }) => id), [dinner, breakfast]);
+    assert.equal((await getMeal(database, out)).time, '00:00');
+  } finally {
+    native.close();
+  }
+});
 const budget = getSuggestionBudget(total(1550, 100), goals);
 const ingredient = (kcal, protein_g) => ({
   name: 'Ingredient', quantity: 100, quantity_text: '100', unit: 'g', brand: null, preparation: null,
@@ -141,6 +174,38 @@ function useSQLite(native, onRead = () => {}) {
   };
 }
 
+test('upgrades version 7 without replacing meal times already entered', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    const execAsync = database.execAsync;
+    database.execAsync = async (sql) => {
+      if (sql === 'PRAGMA user_version = 8;') throw new Error('Stopped at version 7');
+      await execAsync(sql);
+    };
+    await assert.rejects(migrateDatabase(database), /Stopped at version 7/);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 7);
+
+    const day = '2026-12-02';
+    const portion = { amount: 1, unit: 'serving' };
+    const recipeId = await saveRecipe(database, recipeInput('Chili', 400, 30));
+    const recipeMeal = await logMeal(database, recipeId, day, portion, { time: '18:30' });
+    const ateOut = await saveAteOutMeal(database, { day, time: '12:15', name: 'Lunch out', values: ingredient(450, 30) });
+    const enteredMeal = await getMeal(database, recipeMeal);
+    const untimedMeal = await getMeal(database, ateOut);
+    const createdAt = new Date(2026, 11, 2, 13, 45).toISOString();
+    await database.runAsync('UPDATE meal_logs SET local_time = NULL, created_at = ? WHERE id = ?', createdAt, ateOut);
+
+    database.execAsync = execAsync;
+    await migrateDatabase(database);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 8);
+    assert.deepEqual(await getMeal(database, recipeMeal), enteredMeal);
+    assert.deepEqual(await getMeal(database, ateOut), { ...untimedMeal, time: '13:45' });
+  } finally {
+    native.close();
+  }
+});
+
 test('uses one SQLite query, rejects partial nutrition, and updates after recipe and log changes', async () => {
   const native = new DatabaseSync(':memory:');
   let queries = 0;
@@ -211,9 +276,10 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
 
     failVersionUpdate = false;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 6);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 8);
     assert.equal((await getRecipe(database, recipeId)).name, 'Chili');
     assert.equal((await getMeal(database, logId)).snapshot.name, 'Chili');
+    assert.match((await getMeal(database, logId)).time, /^(?:[01]\d|2[0-3]):[0-5]\d$/);
     assert.deepEqual(await listGroceryItems(database), []);
     assert.deepEqual(await listPreppedMeals(database), []);
 
