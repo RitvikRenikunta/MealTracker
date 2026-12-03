@@ -5,7 +5,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { Action, EntryCardLink, StorageStatus, entryStyles } from '../components/EntryUI';
 import { getGoals, type DailyGoals } from '../db/goals';
-import { listMealsForDay, type Meal } from '../db/meals';
+import { ateOutLabel, listMealsForDay, type Meal } from '../db/meals';
 import { useStorageQuery } from '../db/useStorageQuery';
 import { formatNumber } from '../nutrition';
 import { MealSuggestions } from './MealSuggestions';
@@ -111,7 +111,8 @@ function MealRow({ meal }: { meal: Meal }) {
   return (
     <EntryCardLink href={{ pathname: '/meals/[id]', params: { id: meal.id } }} hint="Edit or delete this meal">
       <Text style={entryStyles.label}>{meal.snapshot.name}</Text>
-      <Text style={entryStyles.muted}>{formatPortion(meal.portion)}</Text>
+      {meal.source === 'recipe' && <Text style={entryStyles.muted}>{formatPortion(meal.portion)}</Text>}
+      {meal.source === 'ate_out' && meal.snapshot.name !== ateOutLabel && <Text style={entryStyles.muted}>{ateOutLabel}</Text>}
       <Text style={entryStyles.body}>
         {calories?.total == null ? 'Calories unknown' : describeAmount(calories, 'kcal')}
         {' · '}

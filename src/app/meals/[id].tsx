@@ -16,7 +16,7 @@ export default function EditMeal() {
   return (
     <>
       <Stack.Screen options={{ title: 'Edit meal' }} />
-      {meal ? <MealEntryForm key={meal.id} meal={meal} snapshot={meal.snapshot} /> : (
+      {meal ? <MealEntryForm key={meal.id} meal={meal} /> : (
         <EntryScreen>
           {result.status === 'ready' ? <Text style={entryStyles.body}>This meal entry couldn’t be found.</Text>
             : <StorageStatus status={result.status} retry={retry} />}

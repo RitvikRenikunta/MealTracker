@@ -84,9 +84,9 @@ type ActionProps = {
   label: string;
   tone?: 'primary' | 'secondary' | 'destructive';
   disabled?: boolean;
-} & ({ href: Href; onPress?: never } | { href?: never; onPress: () => void });
+} & ({ href: Href; replace?: boolean; onPress?: never } | { href?: never; replace?: never; onPress: () => void });
 
-export function Action({ label, tone = 'primary', disabled, href, onPress }: ActionProps) {
+export function Action({ label, tone = 'primary', disabled, href, replace, onPress }: ActionProps) {
   // Expo Router's Link slot merges style objects, so the Pressable needs a static style.
   const buttonStyle = StyleSheet.flatten([
     entryStyles.button,
@@ -103,7 +103,7 @@ export function Action({ label, tone = 'primary', disabled, href, onPress }: Act
       )}
     </Pressable>
   );
-  return href ? <Link href={href} asChild>{button}</Link> : button;
+  return href ? <Link href={href} replace={replace} asChild>{button}</Link> : button;
 }
 
 export function StorageStatus({ status, retry }: { status: 'loading' | 'error' | 'unavailable'; retry?: () => void }) {

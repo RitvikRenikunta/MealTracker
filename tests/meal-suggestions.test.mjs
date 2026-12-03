@@ -18,7 +18,9 @@ const hook = registerHooks({
 });
 const { getGoals, saveGoals } = await import('../src/db/goals.ts');
 const { deleteGroceryItem, getGroceryItem, listGroceryItems, saveGroceryItem } = await import('../src/db/groceryItems.ts');
-const { listMealsForDay, logMeal, deleteMeal, getMeal, CalorieLimitWarning, InsufficientPreppedStockError } = await import('../src/db/meals.ts');
+const {
+  listMealDays, listMealsForDay, logMeal, deleteMeal, getMeal, saveAteOutMeal, CalorieLimitWarning, InsufficientPreppedStockError,
+} = await import('../src/db/meals.ts');
 const { migrateDatabase } = await import('../src/db/migrations.ts');
 const {
   createPreppedMealFromRecipe, deletePreppedMeal, getPreppedMeal, listPreppedMeals, RecipeStockWarning, savePreppedMeal,
@@ -169,11 +171,18 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
       "SELECT name FROM sqlite_schema WHERE name IN ('grocery_items', 'prepped_meals')",
     ), []);
     const recipeId = await saveRecipe(database, recipeInput('Chili', 400, 32));
-    const logId = await logMeal(database, recipeId, goals.effective_date, { amount: 1, unit: 'serving' });
+    const logId = 'legacy-recipe-meal';
+    await database.runAsync(`
+      INSERT INTO meal_logs (
+        id, recipe_id, local_date, portion_amount, portion_unit, recipe_name_snapshot, batch_servings_snapshot,
+        batch_kcal_snapshot, batch_protein_g_snapshot, kcal_complete, protein_complete, fiber_complete, fat_complete,
+        carbs_complete, created_at, updated_at
+      ) VALUES (?, ?, ?, 1, 'serving', 'Chili', 1, 400, 32, 1, 1, 0, 0, 0, ?, ?)
+    `, logId, recipeId, goals.effective_date, new Date().toISOString(), new Date().toISOString());
 
     failVersionUpdate = false;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 4);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 5);
     assert.equal((await getRecipe(database, recipeId)).name, 'Chili');
     assert.equal((await getMeal(database, logId)).snapshot.name, 'Chili');
     assert.deepEqual(await listGroceryItems(database), []);
@@ -202,6 +211,7 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
     assert.equal(meal.name, 'Leftover chili');
     assert.equal(meal.servings_on_hand, 0.5);
     assert.equal((await getMeal(reopened, logId)).snapshot.name, 'Chili');
+    assert.equal((await getMeal(reopened, logId)).source, 'recipe');
   } finally {
     if (native.isOpen) native.close();
     unlinkSync(path);
@@ -531,6 +541,49 @@ test('warns about exceeding the selected date’s calorie limit before deducting
     await logMeal(database, recipeId, day, portion, { consumePreppedStock: true, allowOverCalorieLimit: true });
     assert.equal(summarizeIntake(await listMealsForDay(database, day)).kcal.total, 600);
     assert.equal((await getPreppedMeal(database, stockId)).servings_on_hand, 1.5);
+  } finally {
+    native.close();
+  }
+});
+
+test('logs and edits ate-out nutrition on the selected dates while preserving inventory', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const day = '2026-12-01';
+    const nextDay = '2026-12-02';
+    const recipeId = await saveRecipe(database, recipeInput('Chili', 250, 20));
+    const groceryId = await saveGroceryItem(database, stock('Eggs', 6, 'each'));
+    const stockId = await savePreppedMeal(database, { name: 'Chili', recipe_id: recipeId, servings_on_hand: 2 });
+    await logMeal(database, recipeId, day, { amount: 1, unit: 'serving' });
+    await saveGoals(database, day, { calorie_cap_kcal: 600, protein_min_g: 60 });
+    const values = { kcal: 400, protein_g: 0, carbs_g: 35.5, fat_g: null, fiber_g: 0 };
+    const input = { day, name: '', values };
+    for (const overrides of [{ kcal: null }, { protein_g: null }, { fat_g: -1 }, { protein_g: Infinity }]) {
+      await assert.rejects(saveAteOutMeal(database, { ...input, values: { ...values, ...overrides } }));
+    }
+    await assert.rejects(saveAteOutMeal(database, input), CalorieLimitWarning);
+    assert.equal((await listMealsForDay(database, day)).length, 1);
+
+    const id = await saveAteOutMeal(database, input, { allowOverCalorieLimit: true });
+    const meal = await getMeal(database, id);
+    assert.equal(meal.source, 'ate_out');
+    assert.equal(meal.snapshot.name, 'Ate out');
+    assert.equal((await database.getFirstAsync('SELECT recipe_id FROM meal_logs WHERE id = ?', id)).recipe_id, null);
+    assert.deepEqual(Object.fromEntries(meal.snapshot.batch.map(({ key, total }) => [key, total])), values);
+    assert.deepEqual(summarizeIntake(await listMealsForDay(database, day)), {
+      kcal: { total: 650, complete: true }, protein_g: { total: 20, complete: true },
+    });
+
+    await saveAteOutMeal(database, { ...input, day: nextDay, name: 'Lunch', values: { ...values, protein_g: 25 } }, { id });
+    assert.equal((await getMeal(database, id)).snapshot.name, 'Lunch');
+    assert.equal(summarizeIntake(await listMealsForDay(database, nextDay)).protein_g.total, 25);
+    assert.deepEqual(await listMealDays(database, '2026-12'), [day, nextDay]);
+    await deleteMeal(database, id);
+    assert.deepEqual(await listMealDays(database, '2026-12'), [day]);
+    assert.equal((await getGroceryItem(database, groceryId)).quantity, 6);
+    assert.equal((await getPreppedMeal(database, stockId)).servings_on_hand, 2);
   } finally {
     native.close();
   }

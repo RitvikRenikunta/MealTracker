@@ -114,6 +114,10 @@ const migrations = [
 
     CREATE INDEX prepped_meals_recipe_id ON prepped_meals (recipe_id);
   `,
+  `
+    ALTER TABLE meal_logs ADD COLUMN source TEXT NOT NULL DEFAULT 'recipe'
+      CHECK (source IN ('recipe', 'ate_out'));
+  `,
 ];
 
 export async function migrateDatabase(database: SQLiteDatabase) {
