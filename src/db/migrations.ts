@@ -118,6 +118,19 @@ const migrations = [
     ALTER TABLE meal_logs ADD COLUMN source TEXT NOT NULL DEFAULT 'recipe'
       CHECK (source IN ('recipe', 'ate_out'));
   `,
+  `
+    CREATE TABLE workouts (
+      id TEXT PRIMARY KEY,
+      local_date TEXT NOT NULL CHECK (date(local_date, '+0 days') IS local_date),
+      activity TEXT NOT NULL CHECK (length(trim(activity)) > 0),
+      duration_minutes REAL NOT NULL CHECK (duration_minutes > 0),
+      calories_burned_kcal REAL CHECK (calories_burned_kcal >= 0),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    ) STRICT;
+
+    CREATE INDEX workouts_local_date_created_at ON workouts (local_date, created_at, id);
+  `,
 ];
 
 export async function migrateDatabase(database: SQLiteDatabase) {

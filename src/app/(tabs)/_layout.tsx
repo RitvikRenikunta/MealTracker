@@ -12,6 +12,7 @@ const sections = [
   { screen: 'history', label: 'History', icon: 'history' },
   { screen: 'recipes', label: 'Recipes', icon: 'recipes' },
   { screen: 'inventory', label: 'Inventory', icon: 'inventory' },
+  { screen: 'workouts', label: 'Workouts', icon: 'workouts' },
 ] as const;
 
 export default function NavigationLayout() {

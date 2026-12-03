@@ -28,6 +28,7 @@ const {
 } = await import('../src/db/preppedMeals.ts');
 const { deleteRecipe, getRecipe, listSuggestionRecipes, saveRecipe } = await import('../src/db/recipes.ts');
 const { loadSuggestionInputs } = await import('../src/db/suggestionInputs.ts');
+const { deleteWorkout, getWorkout, listWorkoutDays, listWorkouts, saveWorkout } = await import('../src/db/workouts.ts');
 const { portionNutrition, snapshotRecipe, summarizeIntake } = await import('../src/meals/nutrition.ts');
 const { createGroceryChecker, createStockChecker } = await import('../src/meals/stock.ts');
 const { getSuggestionBudget, rankMealSuggestions } = await import('../src/meals/suggestions.ts');
@@ -210,7 +211,7 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
 
     failVersionUpdate = false;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 5);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 6);
     assert.equal((await getRecipe(database, recipeId)).name, 'Chili');
     assert.equal((await getMeal(database, logId)).snapshot.name, 'Chili');
     assert.deepEqual(await listGroceryItems(database), []);
@@ -244,6 +245,47 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
     if (native.isOpen) native.close();
     unlinkSync(path);
     rmdirSync(directory);
+  }
+});
+
+test('logs, edits, and deletes dated workouts without changing meal totals or goals', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const day = '2026-12-02';
+    const earlier = '2026-12-01';
+    await saveGoals(database, earlier, { calorie_cap_kcal: 2000, protein_min_g: 130 });
+    const recipeId = await saveRecipe(database, recipeInput('Lunch', 450, 25));
+    await logMeal(database, recipeId, day, { amount: 1, unit: 'serving' });
+    const input = { local_date: day, activity: ' Walking ', duration_minutes: 30, calories_burned_kcal: 150 };
+    for (const invalid of [
+      { local_date: '2026-02-30' }, { activity: ' ' }, { duration_minutes: 0 },
+      { duration_minutes: Infinity }, { calories_burned_kcal: -1 }, { calories_burned_kcal: NaN },
+    ]) {
+      await assert.rejects(saveWorkout(database, { ...input, ...invalid }));
+    }
+    assert.deepEqual(await listWorkouts(database), []);
+
+    const walk = await saveWorkout(database, input);
+    const yoga = await saveWorkout(database, { ...input, activity: 'Yoga', calories_burned_kcal: null });
+    assert.equal((await getWorkout(database, walk)).activity, 'Walking');
+    assert.equal((await getWorkout(database, yoga)).calories_burned_kcal, null);
+    const createdAt = (await getWorkout(database, walk)).created_at;
+    await saveWorkout(database, { ...input, local_date: earlier, duration_minutes: 25.5, calories_burned_kcal: 0 }, walk);
+    assert.equal((await getWorkout(database, walk)).created_at, createdAt);
+    assert.equal((await getWorkout(database, walk)).duration_minutes, 25.5);
+    assert.equal((await getWorkout(database, walk)).calories_burned_kcal, 0);
+    assert.deepEqual((await listWorkouts(database)).map(workout => workout.id), [yoga, walk]);
+    assert.deepEqual((await listWorkouts(database, earlier)).map(workout => workout.id), [walk]);
+    assert.deepEqual(await listWorkoutDays(database, '2026-12'), [earlier, day]);
+    await deleteWorkout(database, yoga);
+    assert.deepEqual(await listWorkoutDays(database, '2026-12'), [earlier]);
+
+    assert.equal(summarizeIntake(await listMealsForDay(database, day)).kcal.total, 450);
+    assert.equal((await getGoals(database, day)).calorie_cap_kcal, 2000);
+  } finally {
+    native.close();
   }
 });
 

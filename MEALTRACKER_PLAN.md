@@ -64,7 +64,7 @@ See the [Phase 3 implementation spec](./PHASE_3_IMPLEMENTATION.md).
 
 ### Requirements
 
-1. **Workout log.** Let users add, edit, and delete a workout with its local date, activity, duration, and optional estimated calories burned. Show workouts on Today and on the corresponding date in History.
+1. **Workout log.** Add a Workouts destination to the navigation menu. Let users add, edit, and delete a workout with its local date, activity, duration, and optional estimated calories burned. Store entries in a dedicated SQLite table. Show workouts on Today and on the corresponding date in History.
 2. **Calorie adjustment.** Keep workout adjustments off by default. When enabled for a day, add that day's recorded workout calorie estimates to its base calorie cap. Show the base cap, workout adjustment, and adjusted cap. Use the adjusted cap for calorie progress and suggestions. Workout edits update the adjustment for the workout date. Keep the calorie adjustment setting for earlier dates so a settings change only takes effect from its effective date.
 3. **Backup and restore.** Export recipes, ingredients and nutrition, goals, meal logs, inventory, workouts, and adjustment settings to a user-shareable JSON file with a schema version. Validate an import before writing. Ask for confirmation before replacing local records and apply the import as one transaction so a failed import preserves existing data.
 4. **iPhone distribution.** Set the iOS bundle identifier and configure EAS Build profiles for development and production. Use a cloud development build from Windows for physical-iPhone testing. Use EAS Submit to upload the production build to App Store Connect for TestFlight once the Apple Developer Program account and signing access are available.

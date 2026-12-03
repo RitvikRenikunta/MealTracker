@@ -11,12 +11,14 @@ type Props = {
   selectedDay: string;
   today: string;
   markedDays?: readonly string[];
+  workoutDays?: readonly string[];
   onMonthChange: (month: string) => void;
   onDaySelect: (day: string) => void;
 };
 
-export function MonthCalendar({ month, selectedDay, today, markedDays, onMonthChange, onDaySelect }: Props) {
+export function MonthCalendar({ month, selectedDay, today, markedDays, workoutDays, onMonthChange, onDaySelect }: Props) {
   const marked = new Set(markedDays);
+  const workedOut = new Set(workoutDays);
   const previous = shiftMonth(month, -1);
   const next = shiftMonth(month, 1);
 
@@ -38,18 +40,22 @@ export function MonthCalendar({ month, selectedDay, today, markedDays, onMonthCh
             if (!day) return <View key={column} style={styles.cell} />;
             const selected = day === selectedDay;
             const hasMeals = marked.has(day);
+            const hasWorkouts = workedOut.has(day);
+            const dayLabel = [
+              formatDay(day), day === today && 'today', hasMeals && 'meals logged', hasWorkouts && 'workouts logged',
+            ].filter(Boolean).join(', ');
             return (
               <Pressable
                 key={column}
                 accessibilityRole="button"
-                accessibilityLabel={`${formatDay(day)}${day === today ? ', today' : ''}${hasMeals ? ', meals logged' : ''}`}
+                accessibilityLabel={dayLabel}
                 accessibilityState={{ selected }}
                 style={({ pressed }) => [styles.cell, selected && styles.selected, pressed && entryStyles.disabled]}
                 onPress={() => onDaySelect(day)}
               >
                 <Text style={[styles.day, day === today && styles.today, selected && styles.selectedText]}
                   maxFontSizeMultiplier={1.65}>{Number(day.slice(-2))}</Text>
-                {hasMeals && <View style={[styles.marker, selected && styles.selectedMarker]} />}
+                {(hasMeals || hasWorkouts) && <View style={[styles.marker, selected && styles.selectedMarker]} />}
               </Pressable>
             );
           })}

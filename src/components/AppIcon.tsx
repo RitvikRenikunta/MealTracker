@@ -7,6 +7,7 @@ const icons = {
   recipes: { ios: 'book.closed', android: 'menu_book', web: 'menu_book' },
   history: { ios: 'calendar', android: 'calendar_month', web: 'calendar_month' },
   inventory: { ios: 'archivebox', android: 'inventory_2', web: 'inventory_2' },
+  workouts: { ios: 'figure.run', android: 'fitness_center', web: 'fitness_center' },
   groceries: { ios: 'basket', android: 'shopping_basket', web: 'shopping_basket' },
   meal: { ios: 'fork.knife', android: 'restaurant', web: 'restaurant' },
   ready: { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' },
