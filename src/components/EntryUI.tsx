@@ -4,7 +4,6 @@ import {
   ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type TextInputProps,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 export const entryStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#f5f6f0' },
@@ -35,14 +34,13 @@ export const entryStyles = StyleSheet.create({
   destructiveText: { color: '#8b2f27' },
 });
 
-export function EntryScreen({ children, safeTop = false }: PropsWithChildren<{ safeTop?: boolean }>) {
-  const content = (
+export function EntryScreen({ children }: PropsWithChildren) {
+  return (
     <ScrollView style={entryStyles.screen} contentContainerStyle={entryStyles.content}
       keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       {children}
     </ScrollView>
   );
-  return safeTop ? <SafeAreaView style={entryStyles.screen} edges={['top']}>{content}</SafeAreaView> : content;
 }
 
 export function Field({ label, error, ...input }: TextInputProps & { label: string; error?: string }) {

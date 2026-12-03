@@ -1,7 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { useCallback, useDeferredValue, useState } from 'react';
 import { FlatList, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Action, EntryCardLink, Field, StorageStatus, entryStyles } from '../../components/EntryUI';
 import { MealStatus } from '../../components/MealStatus';
@@ -22,7 +21,7 @@ export default function Recipes() {
   const checkGroceries = inventory ? createGroceryChecker(inventory.groceries) : null;
 
   return (
-    <SafeAreaView style={entryStyles.screen} edges={['top']}>
+    <View style={entryStyles.screen}>
       <FlatList
         style={entryStyles.screen}
         contentContainerStyle={entryStyles.content}
@@ -58,6 +57,6 @@ export default function Recipes() {
           );
         }}
       />
-    </SafeAreaView>
+    </View>
   );
 }

@@ -1,6 +1,8 @@
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 
 const icons = {
+  menu: { ios: 'line.3.horizontal', android: 'menu', web: 'menu' },
+  close: { ios: 'xmark', android: 'close', web: 'close' },
   today: { ios: 'sun.max', android: 'today', web: 'today' },
   recipes: { ios: 'book.closed', android: 'menu_book', web: 'menu_book' },
   history: { ios: 'calendar', android: 'calendar_month', web: 'calendar_month' },

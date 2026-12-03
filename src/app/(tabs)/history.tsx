@@ -20,7 +20,7 @@ export default function History() {
   ));
 
   return (
-    <EntryScreen safeTop>
+    <EntryScreen>
       <Text accessibilityRole="header" style={entryStyles.title}>History</Text>
       {result.status === 'unavailable' ? <StorageStatus status="unavailable" /> : (
         <>

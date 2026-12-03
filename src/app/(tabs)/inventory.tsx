@@ -1,5 +1,4 @@
 import { SectionList, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppIcon } from '../../components/AppIcon';
 import { Action, EntryCardLink, StorageStatus, entryStyles } from '../../components/EntryUI';
@@ -37,7 +36,7 @@ export default function Inventory() {
   ];
 
   return (
-    <SafeAreaView style={entryStyles.screen} edges={['top']}>
+    <View style={entryStyles.screen}>
       <SectionList<StockEntry, (typeof sections)[number]>
         style={entryStyles.screen}
         contentContainerStyle={[entryStyles.content, styles.content]}
@@ -75,7 +74,7 @@ export default function Inventory() {
           <StockCard item={item} section={section.key} />
         )}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 

@@ -9,7 +9,7 @@ export default function Today() {
   const day = useLocalDay();
 
   return (
-    <EntryScreen safeTop>
+    <EntryScreen>
       <View style={entryStyles.group}>
         <Text accessibilityRole="header" style={entryStyles.title}>Today</Text>
         <Text style={entryStyles.muted}>{formatDay(day)}</Text>
