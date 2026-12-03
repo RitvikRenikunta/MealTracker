@@ -4,7 +4,6 @@ import { EntryScreen, entryStyles } from '../../components/EntryUI';
 import { useLocalDay } from '../../hooks/useLocalDay';
 import { MealDay } from '../../meals/MealDay';
 import { formatDay } from '../../meals/calendar';
-import { WorkoutsForDay } from '../../workouts/WorkoutList';
 
 export default function Today() {
   const day = useLocalDay();
@@ -16,7 +15,6 @@ export default function Today() {
         <Text style={entryStyles.muted}>{formatDay(day)}</Text>
       </View>
       <MealDay day={day} showSettings showSuggestions />
-      <WorkoutsForDay day={day} />
     </EntryScreen>
   );
 }

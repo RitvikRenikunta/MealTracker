@@ -8,6 +8,7 @@ import { getDailyIntakeGoals, type DailyIntakeGoals } from '../db/goals';
 import { ateOutLabel, listMealsForDay, type Meal } from '../db/meals';
 import { useStorageQuery } from '../db/useStorageQuery';
 import { formatNumber } from '../nutrition';
+import { WorkoutsForDay } from '../workouts/WorkoutList';
 import { MealSuggestions } from './MealSuggestions';
 import {
   compareNutritionAmounts, describeAmount, describeProgress, formatPortion, portionNutrition, summarizeIntake,
@@ -32,10 +33,14 @@ export function MealDay({ day, showSettings = false, showSuggestions = false }: 
     <>
       <DayProgress totals={totals} goals={goals} showSettings={showSettings} />
       <Action label="Log meal" href={{ pathname: '/meals/pick', params: { day } }} />
-      <View style={styles.mealList}>
-        <Text accessibilityRole="header" style={entryStyles.heading}>Meals</Text>
-        {meals.length === 0 && <Text style={entryStyles.muted}>No meals logged for this day.</Text>}
-        {meals.map(meal => <MealRow key={meal.id} meal={meal} />)}
+      <View style={entryStyles.card}>
+        <Text accessibilityRole="header" style={entryStyles.heading}>Summary</Text>
+        <View style={styles.mealList}>
+          <Text accessibilityRole="header" style={entryStyles.subheading}>Meals consumed</Text>
+          {meals.length === 0 && <Text style={entryStyles.muted}>No meals logged for this day.</Text>}
+          {meals.map(meal => <MealRow key={meal.id} meal={meal} />)}
+        </View>
+        <WorkoutsForDay day={day} />
       </View>
       {showSuggestions && <MealSuggestions day={day} totals={totals} goals={goals} />}
     </>

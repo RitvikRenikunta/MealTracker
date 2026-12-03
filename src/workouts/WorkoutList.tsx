@@ -27,19 +27,13 @@ export function WorkoutsForDay({ day }: { day: string }) {
   const { result, retry } = useStorageQuery(useCallback(
     (database: SQLiteDatabase) => listWorkouts(database, day), [day],
   ));
-  if (result.status === 'error') {
-    return (
-      <View style={entryStyles.group}>
-        <Text accessibilityRole="header" style={entryStyles.heading}>Workouts</Text>
-        <StorageStatus status="error" retry={retry} />
-      </View>
-    );
-  }
-  if (result.status !== 'ready' || result.data.length === 0) return null;
   return (
     <View style={entryStyles.group}>
-      <Text accessibilityRole="header" style={entryStyles.heading}>Workouts</Text>
-      {result.data.map(workout => <WorkoutCard key={workout.id} workout={workout} />)}
+      <Text accessibilityRole="header" style={entryStyles.subheading}>Workouts</Text>
+      {result.status === 'ready' ? (
+        result.data.length ? result.data.map(workout => <WorkoutCard key={workout.id} workout={workout} />)
+          : <Text style={entryStyles.muted}>No workouts logged for this day.</Text>
+      ) : <StorageStatus status={result.status} retry={retry} />}
     </View>
   );
 }

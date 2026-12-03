@@ -10,7 +10,6 @@ import { useLocalDay } from '../../hooks/useLocalDay';
 import { MealDay } from '../../meals/MealDay';
 import { MonthCalendar } from '../../meals/MonthCalendar';
 import { formatDay } from '../../meals/calendar';
-import { WorkoutsForDay } from '../../workouts/WorkoutList';
 
 export default function History() {
   const today = useLocalDay();
@@ -38,7 +37,6 @@ export default function History() {
           {workoutDays.result.status === 'error' && <StorageStatus status="error" retry={workoutDays.retry} />}
           <Text accessibilityRole="header" style={entryStyles.heading}>{formatDay(day)}</Text>
           <MealDay day={day} />
-          <WorkoutsForDay day={day} />
         </>
       )}
     </EntryScreen>

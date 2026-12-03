@@ -10,6 +10,7 @@ export const entryStyles = StyleSheet.create({
   content: { padding: 20, paddingBottom: 44, gap: 18, width: '100%', maxWidth: 620, alignSelf: 'center' },
   title: { color: '#152c25', fontSize: 34, fontWeight: '700', letterSpacing: -1 },
   heading: { color: '#152c25', fontSize: 21, fontWeight: '700' },
+  subheading: { color: '#152c25', fontSize: 18, fontWeight: '700' },
   body: { color: '#243c34', fontSize: 16 },
   muted: { color: '#4e6259', fontSize: 15 },
   error: { color: '#9b2e27', fontSize: 15 },
