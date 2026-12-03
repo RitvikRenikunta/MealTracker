@@ -16,7 +16,7 @@ const hook = registerHooks({
     return resolved.url.endsWith('.ts') ? { ...resolved, format: 'module-typescript' } : resolved;
   },
 });
-const { getGoals, saveGoals } = await import('../src/db/goals.ts');
+const { getDailyIntakeGoals, getGoals, saveGoals } = await import('../src/db/goals.ts');
 const { deleteGroceryItem, getGroceryItem, listGroceryItems, saveGroceryItem } = await import('../src/db/groceryItems.ts');
 const {
   listMealDays, listMealsForDay, logMeal, updateMeal, deleteMeal, getMeal, saveAteOutMeal,
@@ -29,14 +29,14 @@ const {
 const { deleteRecipe, getRecipe, listSuggestionRecipes, saveRecipe } = await import('../src/db/recipes.ts');
 const { loadSuggestionInputs } = await import('../src/db/suggestionInputs.ts');
 const { deleteWorkout, getWorkout, listWorkoutDays, listWorkouts, saveWorkout } = await import('../src/db/workouts.ts');
-const { portionNutrition, snapshotRecipe, summarizeIntake } = await import('../src/meals/nutrition.ts');
+const { describeProgress, portionNutrition, snapshotRecipe, summarizeIntake } = await import('../src/meals/nutrition.ts');
 const { createGroceryChecker, createStockChecker } = await import('../src/meals/stock.ts');
 const { getSuggestionBudget, rankMealSuggestions } = await import('../src/meals/suggestions.ts');
 const { parseQuantity } = await import('../src/nutrition.ts');
 const { resolveFood } = await import('../src/usda/conversion.ts');
 hook.deregister();
 
-const goals = { effective_date: '2026-12-01', calorie_cap_kcal: 2000, protein_min_g: 130 };
+const goals = { effective_date: '2026-12-01', calorie_cap_kcal: 2000, adjusted_calorie_cap_kcal: 2000, protein_min_g: 130 };
 const total = (kcal, protein, complete = true) => ({
   kcal: { total: kcal, complete }, protein_g: { total: protein, complete },
 });
@@ -157,7 +157,7 @@ test('uses one SQLite query, rejects partial nutrition, and updates after recipe
     const candidates = await listSuggestionRecipes(database);
     assert.equal(queries - before, 1);
     const day = goals.effective_date;
-    const settings = await getGoals(database, day);
+    const settings = await getDailyIntakeGoals(database, day);
     const empty = summarizeIntake(await listMealsForDay(database, day));
     const [suggestion] = rankMealSuggestions(candidates, getSuggestionBudget(empty, settings)).suggestions;
     assert.equal(suggestion.recipeId, id);
@@ -284,6 +284,58 @@ test('logs, edits, and deletes dated workouts without changing meal totals or go
 
     assert.equal(summarizeIntake(await listMealsForDay(database, day)).kcal.total, 450);
     assert.equal((await getGoals(database, day)).calorie_cap_kcal, 2000);
+  } finally {
+    native.close();
+  }
+});
+
+test('uses the date-adjusted calorie limit for progress, suggestions, and meal logging', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const day = '2026-12-02';
+    const nextDay = '2026-12-03';
+    const workout = { local_date: day, activity: 'Walking', duration_minutes: 45, calories_burned_kcal: 100 };
+    const walk = await saveWorkout(database, workout);
+    const run = await saveWorkout(database, { ...workout, activity: 'Running', calories_burned_kcal: 200 });
+    await saveWorkout(database, { ...workout, activity: 'Yoga', calories_burned_kcal: null });
+    assert.equal(await getDailyIntakeGoals(database, day), null);
+    await saveGoals(database, '2026-12-01', { calorie_cap_kcal: 2000, protein_min_g: 130 });
+    await saveGoals(database, nextDay, { calorie_cap_kcal: 2100 });
+    const adjusted = await getDailyIntakeGoals(database, day);
+    assert.deepEqual({ ...adjusted }, {
+      effective_date: '2026-12-01', calorie_cap_kcal: 2000, protein_min_g: 130,
+      workout_kcal: 300, adjusted_calorie_cap_kcal: 2300,
+    });
+    assert.equal((await getDailyIntakeGoals(database, nextDay)).adjusted_calorie_cap_kcal, 2100);
+    assert.equal((await getGoals(database, day)).calorie_cap_kcal, 2000);
+
+    const recipeId = await saveRecipe(database, recipeInput('Meal', 1900, 100));
+    await logMeal(database, recipeId, day, { amount: 1, unit: 'serving' });
+    const totals = summarizeIntake(await listMealsForDay(database, day));
+    const progress = describeProgress('kcal', totals.kcal, adjusted.adjusted_calorie_cap_kcal);
+    assert.equal(progress.fraction, 1900 / 2300);
+    assert.equal(progress.status, '400 kcal remaining');
+    const budget = getSuggestionBudget(totals, adjusted);
+    assert.equal(budget.remainingCalories, 400);
+    const ranked = rankMealSuggestions([candidate('fits', 'Fits', 350, 20), candidate('over', 'Over', 450, 30)], budget);
+    assert.deepEqual(ranked.suggestions.map(({ recipeId }) => recipeId), ['fits']);
+    await saveAteOutMeal(database, { day, name: 'Snack', values: ingredient(350, 8) });
+    await assert.rejects(saveAteOutMeal(database, { day, name: 'Dessert', values: ingredient(100, 2) }), error => {
+      assert.ok(error instanceof CalorieLimitWarning);
+      assert.equal(error.limit, 2300);
+      assert.equal(error.projectedCalories, 2350);
+      return true;
+    });
+
+    await saveWorkout(database, { ...workout, calories_burned_kcal: 150 }, walk);
+    assert.equal((await getDailyIntakeGoals(database, day)).adjusted_calorie_cap_kcal, 2350);
+    await saveWorkout(database, { ...workout, local_date: nextDay, activity: 'Running', calories_burned_kcal: 200 }, run);
+    assert.equal((await getDailyIntakeGoals(database, day)).adjusted_calorie_cap_kcal, 2150);
+    assert.equal((await getDailyIntakeGoals(database, nextDay)).adjusted_calorie_cap_kcal, 2300);
+    await deleteWorkout(database, walk);
+    assert.equal((await getDailyIntakeGoals(database, day)).adjusted_calorie_cap_kcal, 2000);
   } finally {
     native.close();
   }

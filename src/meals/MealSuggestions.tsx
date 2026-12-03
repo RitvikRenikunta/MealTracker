@@ -2,7 +2,7 @@ import { Text, View } from 'react-native';
 
 import { Action, StorageStatus, entryStyles } from '../components/EntryUI';
 import { MealStatus } from '../components/MealStatus';
-import type { DailyGoals } from '../db/goals';
+import type { DailyIntakeGoals } from '../db/goals';
 import { loadSuggestionInputs } from '../db/suggestionInputs';
 import { useStorageQuery } from '../db/useStorageQuery';
 import { formatNumber } from '../nutrition';
@@ -15,7 +15,7 @@ type BudgetState = ReturnType<typeof getSuggestionBudget>;
 export function MealSuggestions({ day, totals, goals }: {
   day: string;
   totals: ReturnType<typeof summarizeIntake>;
-  goals: DailyGoals | null;
+  goals: DailyIntakeGoals | null;
 }) {
   const budget = getSuggestionBudget(totals, goals);
   return (

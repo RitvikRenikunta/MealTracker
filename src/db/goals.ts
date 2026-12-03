@@ -4,6 +4,10 @@ import { runDatabaseOperation } from './operations';
 
 type Targets = { calorie_cap_kcal: number; protein_min_g: number };
 export type DailyGoals = Targets & { effective_date: string };
+export type DailyIntakeGoals = DailyGoals & { workout_kcal: number; adjusted_calorie_cap_kcal: number };
+
+const effectiveGoals = `SELECT effective_date, calorie_cap_kcal, protein_min_g
+  FROM goal_history WHERE effective_date <= ? ORDER BY effective_date DESC LIMIT 1`;
 
 export function localDateKey(date = new Date()) {
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -11,16 +15,27 @@ export function localDateKey(date = new Date()) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-export function readGoals(database: SQLiteDatabase, date: string) {
-  return database.getFirstAsync<DailyGoals>(
-    `SELECT effective_date, calorie_cap_kcal, protein_min_g
-     FROM goal_history WHERE effective_date <= ? ORDER BY effective_date DESC LIMIT 1`,
-    date,
-  );
+function readGoals(database: SQLiteDatabase, date: string) {
+  return database.getFirstAsync<DailyGoals>(effectiveGoals, date);
 }
 
 export function getGoals(database: SQLiteDatabase, date = localDateKey()) {
   return runDatabaseOperation(database, () => readGoals(database, date));
+}
+
+export async function readDailyIntakeGoals(database: SQLiteDatabase, date: string): Promise<DailyIntakeGoals | null> {
+  const goals = await database.getFirstAsync<DailyGoals & { workout_kcal: number }>(
+    `SELECT goals.*, COALESCE((
+       SELECT SUM(calories_burned_kcal) FROM workouts WHERE local_date = ?
+     ), 0) AS workout_kcal FROM (${effectiveGoals}) AS goals`,
+    date, date,
+  );
+  if (!goals) return null;
+  return { ...goals, adjusted_calorie_cap_kcal: goals.calorie_cap_kcal + goals.workout_kcal };
+}
+
+export function getDailyIntakeGoals(database: SQLiteDatabase, date: string) {
+  return runDatabaseOperation(database, () => readDailyIntakeGoals(database, date));
 }
 
 export function saveGoals(database: SQLiteDatabase, effectiveDate: string, changes: Partial<Targets>) {

@@ -64,9 +64,11 @@ function GoalsForm({ goals }: { goals: DailyGoals | null }) {
   return (
     <View style={entryStyles.card}>
       <Text accessibilityRole="header" style={entryStyles.heading}>Daily targets</Text>
-      <Text style={entryStyles.muted}>Changes apply starting today. Earlier days keep their previous targets.</Text>
-      <Field label="Calorie maximum (kcal)" inputMode="decimal" value={calories} editable={!saving}
-        error={attempted && calorieInvalid ? 'Enter a calorie maximum greater than zero.' : undefined}
+      <Text style={entryStyles.muted}>
+        Changes apply starting today. Logged workout calories are added to the base limit for that day.
+      </Text>
+      <Field label="Base calorie limit (kcal)" inputMode="decimal" value={calories} editable={!saving}
+        error={attempted && calorieInvalid ? 'Enter a base calorie limit greater than zero.' : undefined}
         onChangeText={value => { setCalories(value); setStatus(null); }} />
       <Field label="Protein minimum (g)" inputMode="decimal" value={protein} editable={!saving}
         error={attempted && proteinInvalid ? 'Enter a protein minimum greater than zero.' : undefined}

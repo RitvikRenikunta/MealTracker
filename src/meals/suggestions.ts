@@ -1,4 +1,4 @@
-import type { DailyGoals } from '../db/goals';
+import type { DailyIntakeGoals } from '../db/goals';
 import {
   compareNutritionAmounts, portionNutrition, type MealSnapshot, type NutritionAmount, type TrackerKey,
 } from './nutrition';
@@ -19,7 +19,10 @@ type Suggestion = {
   availability?: StockAvailability;
 };
 
-export function getSuggestionBudget(totals: Record<TrackerKey, NutritionAmount>, goals: DailyGoals | null) {
+export function getSuggestionBudget(
+  totals: Record<TrackerKey, NutritionAmount>,
+  goals: Pick<DailyIntakeGoals, 'adjusted_calorie_cap_kcal' | 'protein_min_g'> | null,
+) {
   if (!goals) return { status: 'noGoals' } as const;
   const calories = totals.kcal.total;
   const protein = totals.protein_g.total;
@@ -27,11 +30,11 @@ export function getSuggestionBudget(totals: Record<TrackerKey, NutritionAmount>,
   const missingProtein = !totals.protein_g.complete || protein === null || !Number.isFinite(protein);
   if (missingCalories || missingProtein) return { status: 'incompleteIntake', missingCalories, missingProtein } as const;
   if (compareNutritionAmounts(protein, goals.protein_min_g) >= 0) return { status: 'proteinMet' } as const;
-  const caloriesCompared = compareNutritionAmounts(calories, goals.calorie_cap_kcal);
+  const caloriesCompared = compareNutritionAmounts(calories, goals.adjusted_calorie_cap_kcal);
   if (caloriesCompared > 0) return { status: 'overCap' } as const;
   return {
     status: 'ready',
-    remainingCalories: caloriesCompared === 0 ? 0 : goals.calorie_cap_kcal - calories,
+    remainingCalories: caloriesCompared === 0 ? 0 : goals.adjusted_calorie_cap_kcal - calories,
     proteinGap: goals.protein_min_g - protein,
   } as const;
 }

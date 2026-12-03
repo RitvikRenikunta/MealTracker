@@ -4,7 +4,7 @@ import { useCallback } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Action, EntryCardLink, StorageStatus, entryStyles } from '../components/EntryUI';
-import { getGoals, type DailyGoals } from '../db/goals';
+import { getDailyIntakeGoals, type DailyIntakeGoals } from '../db/goals';
 import { ateOutLabel, listMealsForDay, type Meal } from '../db/meals';
 import { useStorageQuery } from '../db/useStorageQuery';
 import { formatNumber } from '../nutrition';
@@ -18,7 +18,7 @@ type Props = { day: string; showSettings?: boolean; showSuggestions?: boolean };
 
 export function MealDay({ day, showSettings = false, showSuggestions = false }: Props) {
   const { result, retry } = useStorageQuery(useCallback(
-    (database: SQLiteDatabase) => Promise.all([listMealsForDay(database, day), getGoals(database, day)]),
+    (database: SQLiteDatabase) => Promise.all([listMealsForDay(database, day), getDailyIntakeGoals(database, day)]),
     [day],
   ));
 
@@ -43,12 +43,17 @@ export function MealDay({ day, showSettings = false, showSuggestions = false }: 
 }
 
 function DayProgress({ totals, goals, showSettings }: {
-  totals: ReturnType<typeof summarizeIntake>; goals: DailyGoals | null; showSettings: boolean;
+  totals: ReturnType<typeof summarizeIntake>; goals: DailyIntakeGoals | null; showSettings: boolean;
 }) {
   return (
     <View style={entryStyles.card}>
       <Text accessibilityRole="header" style={entryStyles.heading}>Daily intake</Text>
-      <Progress label="Calories" unit="kcal" metric="kcal" amount={totals.kcal} target={goals?.calorie_cap_kcal} />
+      <Progress label="Calories" unit="kcal" metric="kcal" amount={totals.kcal} target={goals?.adjusted_calorie_cap_kcal}
+        goalDetails={goals ? [
+          `Base limit ${formatNumber(goals.calorie_cap_kcal)} kcal`,
+          `Workout calories +${formatNumber(goals.workout_kcal)} kcal`,
+          `Adjusted limit ${formatNumber(goals.adjusted_calorie_cap_kcal)} kcal`,
+        ] : undefined} />
       <Progress label="Protein" unit="g" metric="protein_g" amount={totals.protein_g} target={goals?.protein_min_g} />
       {!goals && !showSettings && <Text style={entryStyles.muted}>No targets applied on this date. Set targets in Settings.</Text>}
       {(showSettings || !goals) && <Action label={goals ? 'Settings' : 'Set daily targets'} href="/settings" tone="secondary" />}
@@ -56,13 +61,14 @@ function DayProgress({ totals, goals, showSettings }: {
   );
 }
 
-function Progress({ label, unit, metric, amount, target }: {
-  label: string; unit: string; metric: TrackerKey; amount: NutritionAmount; target?: number;
+function Progress({ label, unit, metric, amount, target, goalDetails }: {
+  label: string; unit: string; metric: TrackerKey; amount: NutritionAmount; target?: number; goalDetails?: string[];
 }) {
   const { fraction, status } = describeProgress(metric, amount, target);
   const intake = describeAmount(amount, unit);
   const goal = target === undefined ? null : `${formatNumber(target)} ${unit} ${metric === 'kcal' ? 'maximum' : 'minimum'}`;
-  const description = [intake, goal, status].filter(Boolean).join('. ');
+  const details = goalDetails ?? (goal ? [goal] : []);
+  const description = [intake, ...details, status].filter(Boolean).join('. ');
   const exceeded = metric === 'kcal' && amount.total !== null && target !== undefined &&
     compareNutritionAmounts(amount.total, target) > 0;
 
@@ -81,7 +87,7 @@ function Progress({ label, unit, metric, amount, target }: {
             style={[styles.fill, { width: `${fraction * 100}%` }]} />
         </View>
       )}
-      {goal && <Text style={entryStyles.muted}>{goal}</Text>}
+      {details.map(detail => <Text key={detail} style={entryStyles.muted}>{detail}</Text>)}
       {status && <Text style={exceeded ? entryStyles.error : entryStyles.body}>{status}</Text>}
     </View>
   );

@@ -6,7 +6,7 @@ import {
   type MealSnapshot, type Portion,
 } from '../meals/nutrition';
 import { nutrients, type NutrientKey, type NutrientValues } from '../nutrition';
-import { readGoals } from './goals';
+import { readDailyIntakeGoals } from './goals';
 import { runDatabaseOperation } from './operations';
 import type { RecipeSummary } from './recipes';
 
@@ -114,11 +114,11 @@ export class CalorieLimitWarning extends Error {
 }
 
 async function checkCalorieLimit(database: SQLiteDatabase, day: string, calories: number | null) {
-  const goals = await readGoals(database, day);
+  const goals = await readDailyIntakeGoals(database, day);
   if (!goals) return;
   const intake = summarizeIntake(await readMealsForDay(database, day));
   const projectedCalories = (intake.kcal.total ?? 0) + (calories ?? 0);
-  const limit = goals.calorie_cap_kcal;
+  const limit = goals.adjusted_calorie_cap_kcal;
   if (compareNutritionAmounts(projectedCalories, limit) > 0) throw new CalorieLimitWarning(projectedCalories, limit);
 }
 
