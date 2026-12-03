@@ -1,5 +1,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { createGroceryChecker } from '../meals/stock';
+import { readGroceryItems } from './groceryItems';
+import { readStockIngredients } from './groceryStock';
 import { runDatabaseOperation } from './operations';
 
 export type PreppedMeal = {
@@ -14,6 +17,43 @@ export type PreppedMeal = {
 
 export type PreppedMealInput = Pick<PreppedMeal, 'name' | 'servings_on_hand'>
   & Partial<Pick<PreppedMeal, 'recipe_id'>>;
+
+export class RecipeStockWarning extends Error {
+  readonly issues: string[];
+
+  constructor(issues: string[]) {
+    super('Check ingredients before creating this meal.');
+    this.issues = issues;
+  }
+}
+
+async function insertPreppedMeal(database: SQLiteDatabase, name: string, servings: number, recipeId: string | null, now: string) {
+  const row = await database.getFirstAsync<{ id: string }>(
+    `INSERT INTO prepped_meals (id, name, servings_on_hand, recipe_id, created_at, updated_at)
+     VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?) RETURNING id`,
+    name, servings, recipeId, now, now,
+  );
+  if (!row) throw new Error('Prepped meal could not be saved.');
+  return row.id;
+}
+
+export function createPreppedMealFromRecipe(
+  database: SQLiteDatabase, recipeId: string, name: string, servings: number, allowStockShortage = false,
+) {
+  return runDatabaseOperation(database, async () => {
+    const dishName = name.trim();
+    if (!dishName || !Number.isFinite(servings) || servings <= 0) throw new Error('A name and positive servings are required.');
+    const recipe = await database.getFirstAsync<{ servings: number }>('SELECT servings FROM recipes WHERE id = ?', recipeId);
+    if (!recipe) throw new Error('Recipe no longer exists.');
+    if (!allowStockShortage) {
+      const ingredients = await readStockIngredients(database, recipeId);
+      const groceries = await readGroceryItems(database);
+      const stock = createGroceryChecker(groceries)(ingredients.get(recipeId) ?? [], servings / recipe.servings);
+      if ('issues' in stock) throw new RecipeStockWarning(stock.issues.map(issue => issue.message));
+    }
+    return insertPreppedMeal(database, dishName, servings, recipeId, new Date().toISOString());
+  });
+}
 
 const selectPreppedMeals = `
   SELECT prepped_meals.*, recipes.name AS recipe_name
@@ -42,7 +82,7 @@ export function savePreppedMeal(database: SQLiteDatabase, meal: PreppedMealInput
     }
 
     const now = new Date().toISOString();
-    const values = [name, meal.servings_on_hand, meal.recipe_id ?? null];
+    const values = [name, meal.servings_on_hand, meal.recipe_id ?? null] as const;
     if (id !== undefined) {
       const result = await database.runAsync(
         `UPDATE prepped_meals SET name = ?, servings_on_hand = ?, recipe_id = ?, updated_at = ?
@@ -53,13 +93,7 @@ export function savePreppedMeal(database: SQLiteDatabase, meal: PreppedMealInput
       return id;
     }
 
-    const mealRow = await database.getFirstAsync<{ id: string }>(
-      `INSERT INTO prepped_meals (id, name, servings_on_hand, recipe_id, created_at, updated_at)
-       VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?) RETURNING id`,
-      ...values, now, now,
-    );
-    if (!mealRow) throw new Error('Prepped meal could not be saved.');
-    return mealRow.id;
+    return insertPreppedMeal(database, ...values, now);
   });
 }
 

@@ -1,3 +1,4 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { useCallback } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -9,7 +10,7 @@ import { useStorageQuery } from '../db/useStorageQuery';
 import { formatNumber } from '../nutrition';
 import { MealSuggestions } from './MealSuggestions';
 import {
-  describeAmount, describeProgress, formatPortion, portionNutrition, summarizeIntake,
+  compareNutritionAmounts, describeAmount, describeProgress, formatPortion, portionNutrition, summarizeIntake,
   type NutritionAmount, type TrackerKey,
 } from './nutrition';
 
@@ -62,7 +63,8 @@ function Progress({ label, unit, metric, amount, target }: {
   const intake = describeAmount(amount, unit);
   const goal = target === undefined ? null : `${formatNumber(target)} ${unit} ${metric === 'kcal' ? 'maximum' : 'minimum'}`;
   const description = [intake, goal, status].filter(Boolean).join('. ');
-  const exceeded = metric === 'kcal' && amount.total !== null && target !== undefined && amount.total > target && status !== 'At limit';
+  const exceeded = metric === 'kcal' && amount.total !== null && target !== undefined &&
+    compareNutritionAmounts(amount.total, target) > 0;
 
   return (
     <View style={entryStyles.group} accessible
@@ -75,13 +77,31 @@ function Progress({ label, unit, metric, amount, target }: {
       </View>
       {fraction !== null && (
         <View style={styles.track}>
-          <View style={[styles.fill, exceeded && styles.exceeded, { width: `${fraction * 100}%` }]} />
+          <LinearGradient colors={progressColors(fraction, exceeded)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+            style={[styles.fill, { width: `${fraction * 100}%` }]} />
         </View>
       )}
       {goal && <Text style={entryStyles.muted}>{goal}</Text>}
       {status && <Text style={exceeded ? entryStyles.error : entryStyles.body}>{status}</Text>}
     </View>
   );
+}
+
+const low = [193, 62, 55];
+const middle = [164, 109, 28];
+const met = [31, 121, 75];
+
+function progressColor(fraction: number) {
+  const from = fraction < 0.5 ? low : middle;
+  const to = fraction < 0.5 ? middle : met;
+  const mix = fraction < 0.5 ? fraction * 2 : (fraction - 0.5) * 2;
+  return `rgb(${from.map((channel, index) => Math.round(channel + (to[index] - channel) * mix)).join(', ')})`;
+}
+
+function progressColors(fraction: number, exceeded: boolean): [string, string] {
+  if (exceeded) return ['#dc7468', '#a52428'];
+  if (fraction >= 1) return ['#52a473', '#1f794b'];
+  return [progressColor(fraction * 0.7), progressColor(fraction)];
 }
 
 function MealRow({ meal }: { meal: Meal }) {
@@ -105,7 +125,6 @@ const styles = StyleSheet.create({
   metricHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 6 },
   intake: { ...entryStyles.label, fontSize: 18, color: '#152c25' },
   track: { height: 10, backgroundColor: '#e2ece3', borderRadius: 8, overflow: 'hidden' },
-  fill: { height: '100%', backgroundColor: '#205542', borderRadius: 8 },
-  exceeded: { backgroundColor: '#9b2e27' },
+  fill: { height: '100%', borderRadius: 8 },
   mealList: { gap: 12 },
 });

@@ -18,13 +18,15 @@ const hook = registerHooks({
 });
 const { getGoals, saveGoals } = await import('../src/db/goals.ts');
 const { deleteGroceryItem, getGroceryItem, listGroceryItems, saveGroceryItem } = await import('../src/db/groceryItems.ts');
-const { listMealsForDay, logMeal, deleteMeal, getMeal, InsufficientPreppedStockError } = await import('../src/db/meals.ts');
+const { listMealsForDay, logMeal, deleteMeal, getMeal, CalorieLimitWarning, InsufficientPreppedStockError } = await import('../src/db/meals.ts');
 const { migrateDatabase } = await import('../src/db/migrations.ts');
-const { deletePreppedMeal, getPreppedMeal, listPreppedMeals, savePreppedMeal } = await import('../src/db/preppedMeals.ts');
+const {
+  createPreppedMealFromRecipe, deletePreppedMeal, getPreppedMeal, listPreppedMeals, RecipeStockWarning, savePreppedMeal,
+} = await import('../src/db/preppedMeals.ts');
 const { deleteRecipe, getRecipe, listSuggestionRecipes, saveRecipe } = await import('../src/db/recipes.ts');
 const { loadSuggestionInputs } = await import('../src/db/suggestionInputs.ts');
 const { portionNutrition, snapshotRecipe, summarizeIntake } = await import('../src/meals/nutrition.ts');
-const { createStockChecker } = await import('../src/meals/stock.ts');
+const { createGroceryChecker, createStockChecker } = await import('../src/meals/stock.ts');
 const { getSuggestionBudget, rankMealSuggestions } = await import('../src/meals/suggestions.ts');
 const { parseQuantity } = await import('../src/nutrition.ts');
 const { resolveFood } = await import('../src/usda/conversion.ts');
@@ -468,6 +470,67 @@ test('rolls back stock on a failed log and rechecks availability for competing l
     assert.ok(second.reason instanceof InsufficientPreppedStockError);
     assert.equal((await getPreppedMeal(database, stockId)).servings_on_hand, 0.25);
     assert.equal((await listMealsForDay(database, day)).length, 1);
+  } finally {
+    native.close();
+  }
+});
+
+test('identifies the ingredient rows that are short for a full batch', () => {
+  const ingredients = [stock('Eggs', 1, 'each'), stock('Flour', 100, 'g'), stock('Eggs', 1, 'each')];
+  const check = createGroceryChecker([stock('Eggs', 1, 'each'), stock('Flour', 100, 'g')]);
+  assert.deepEqual(check(ingredients), {
+    status: 'shortage', issues: [{ message: '1 egg short', ingredientIndexes: [0, 2] }],
+  });
+  assert.deepEqual(check(ingredients, 0.5), { status: 'cook' });
+});
+
+test('checks stock for the entered batch size and requires a deliberate override to create it', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const recipe = { ...recipeInput('Cake', 250, 10), servings: 4 };
+    const recipeId = await saveRecipe(database, recipe);
+    await saveGroceryItem(database, stock('Ingredient', 50, 'g'));
+    await assert.rejects(createPreppedMealFromRecipe(database, recipeId, 'Cake', 4), error => {
+      assert.ok(error instanceof RecipeStockWarning);
+      assert.deepEqual(error.issues, ['50 g of Ingredient short']);
+      return true;
+    });
+    assert.deepEqual(await listPreppedMeals(database), []);
+    const half = await createPreppedMealFromRecipe(database, recipeId, 'Half batch', 2);
+    assert.equal((await getPreppedMeal(database, half)).servings_on_hand, 2);
+    const override = await createPreppedMealFromRecipe(database, recipeId, 'Cake', 4, true);
+    assert.equal((await getPreppedMeal(database, override)).recipe_id, recipeId);
+    assert.equal((await getPreppedMeal(database, override)).servings_on_hand, 4);
+  } finally {
+    native.close();
+  }
+});
+
+test('warns about exceeding the selected date’s calorie limit before deducting prepped stock', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const day = '2026-12-01';
+    await saveGoals(database, day, { calorie_cap_kcal: 450, protein_min_g: 30 });
+    await saveGoals(database, '2026-12-02', { calorie_cap_kcal: 900 });
+    const recipeId = await saveRecipe(database, recipeInput('Chili', 300, 30));
+    const stockId = await savePreppedMeal(database, { name: 'Chili', recipe_id: recipeId, servings_on_hand: 2 });
+    await logMeal(database, recipeId, day, { amount: 1.5, unit: 'serving' });
+    const portion = { amount: 0.5, unit: 'serving' };
+    await assert.rejects(logMeal(database, recipeId, day, portion, { consumePreppedStock: true }), error => {
+      assert.ok(error instanceof CalorieLimitWarning);
+      assert.equal(error.projectedCalories, 600);
+      assert.equal(error.limit, 450);
+      return true;
+    });
+    assert.equal((await listMealsForDay(database, day)).length, 1);
+    assert.equal((await getPreppedMeal(database, stockId)).servings_on_hand, 2);
+    await logMeal(database, recipeId, day, portion, { consumePreppedStock: true, allowOverCalorieLimit: true });
+    assert.equal(summarizeIntake(await listMealsForDay(database, day)).kcal.total, 600);
+    assert.equal((await getPreppedMeal(database, stockId)).servings_on_hand, 1.5);
   } finally {
     native.close();
   }

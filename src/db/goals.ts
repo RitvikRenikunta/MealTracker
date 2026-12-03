@@ -11,7 +11,7 @@ export function localDateKey(date = new Date()) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-function readGoals(database: SQLiteDatabase, date: string) {
+export function readGoals(database: SQLiteDatabase, date: string) {
   return database.getFirstAsync<DailyGoals>(
     `SELECT effective_date, calorie_cap_kcal, protein_min_g
      FROM goal_history WHERE effective_date <= ? ORDER BY effective_date DESC LIMIT 1`,

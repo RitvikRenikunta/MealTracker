@@ -3,10 +3,11 @@ import { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Action, EntryScreen, Field, FormError, entryStyles } from '../components/EntryUI';
+import { confirmMealWarning, mealSavedFeedback } from '../components/mealFeedback';
 import { useDatabase } from '../db/databaseContext';
-import { deleteMeal, InsufficientPreppedStockError, logMeal, updateMeal, type Meal } from '../db/meals';
+import { CalorieLimitWarning, deleteMeal, InsufficientPreppedStockError, logMeal, updateMeal, type Meal } from '../db/meals';
 import { useLocalDay } from '../hooks/useLocalDay';
-import { editableNumber, parseQuantity } from '../nutrition';
+import { editableNumber, formatNumber, parseQuantity } from '../nutrition';
 import { MonthCalendar } from './MonthCalendar';
 import { formatDay } from './calendar';
 import { describeAmount, formatPortion, portionInServings, portionNutrition, trackerKeys, type MealSnapshot, type PortionUnit } from './nutrition';
@@ -57,7 +58,7 @@ export function MealEntryForm(props: Props) {
     else router.replace('/history');
   }
 
-  async function save() {
+  async function save(allowOverCalorieLimit = false) {
     if (!database || inFlight.current) return;
     setAttempted(true);
     setError(null);
@@ -69,13 +70,25 @@ export function MealEntryForm(props: Props) {
       if ('meal' in props) {
         await updateMeal(database, props.meal.id, day, portion);
       } else {
-        await logMeal(database, props.recipeId, day, portion, { consumePreppedStock: props.consumePreppedStock });
+        await logMeal(database, props.recipeId, day, portion, {
+          consumePreppedStock: props.consumePreppedStock, allowOverCalorieLimit,
+        });
+        mealSavedFeedback();
       }
       close();
     } catch (error) {
-      setError(error instanceof InsufficientPreppedStockError
-        ? 'There aren’t enough prepped servings on hand. Enter a smaller portion or update Inventory.'
-        : 'Couldn’t save the meal. Your changes are still in the form.');
+      if (error instanceof CalorieLimitWarning) {
+        if (focused.current) {
+          const message = `This brings ${formatDay(day)} to at least ${formatNumber(error.projectedCalories)} kcal. Your limit is ${formatNumber(error.limit)} kcal.`;
+          confirmMealWarning('Over the calorie limit', message, 'Log anyway', () => {
+            if (focused.current) void save(true);
+          });
+        }
+      } else {
+        setError(error instanceof InsufficientPreppedStockError
+          ? 'There aren’t enough prepped servings on hand. Enter a smaller portion or update Inventory.'
+          : 'Couldn’t save the meal. Your changes are still in the form.');
+      }
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -155,7 +168,8 @@ export function MealEntryForm(props: Props) {
         </Text>
       )}
       {error && <FormError>{error}</FormError>}
-      <Action label={busy === 'save' ? 'Saving…' : meal ? 'Save changes' : 'Log meal'} onPress={save} disabled={busy !== null} />
+      <Action label={busy === 'save' ? 'Saving…' : meal ? 'Save changes' : 'Log meal'}
+        onPress={() => { void save(); }} disabled={busy !== null} />
       {meal && (
         <Action label={busy === 'delete' ? 'Deleting…' : 'Delete meal entry'} tone="destructive"
           disabled={busy !== null} onPress={() => confirmRemoval(meal.id)} />

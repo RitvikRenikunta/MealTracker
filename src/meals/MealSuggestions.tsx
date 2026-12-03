@@ -1,6 +1,7 @@
 import { Text, View } from 'react-native';
 
 import { Action, StorageStatus, entryStyles } from '../components/EntryUI';
+import { MealStatus } from '../components/MealStatus';
 import type { DailyGoals } from '../db/goals';
 import { loadSuggestionInputs } from '../db/suggestionInputs';
 import { useStorageQuery } from '../db/useStorageQuery';
@@ -57,6 +58,7 @@ function SavedRecipeSuggestions({ day, budget }: { day: string; budget: Extract<
     case 'ready':
       return ranking.suggestions.map(suggestion => (
         <View key={suggestion.recipeId} style={entryStyles.card}>
+          {suggestion.availability?.status === 'prepped' && <MealStatus label="Already prepped" tone="prepped" />}
           <Text style={entryStyles.heading}>{suggestion.name}</Text>
           <Text style={entryStyles.body}>
             {formatPortion({ amount: suggestion.servings, unit: 'serving' })}
@@ -65,7 +67,7 @@ function SavedRecipeSuggestions({ day, budget }: { day: string; budget: Extract<
           <Text style={entryStyles.muted}>
             {suggestion.proteinStillNeeded === 0 ? 'Meets your protein goal' : `${formatNumber(suggestion.proteinStillNeeded)} g protein still to go`}
           </Text>
-          {suggestion.availability && <StockStatus availability={suggestion.availability} />}
+          {suggestion.availability && suggestion.availability.status !== 'prepped' && <StockStatus availability={suggestion.availability} />}
           <View style={entryStyles.row}>
             <Action label="Log this portion" href={{
               pathname: '/meals/new',
@@ -85,9 +87,7 @@ function SavedRecipeSuggestions({ day, budget }: { day: string; budget: Extract<
 }
 
 function StockStatus({ availability }: { availability: StockAvailability }) {
-  if (!('issues' in availability)) {
-    return <Text style={entryStyles.label}>{availability.status === 'prepped' ? 'Already prepped' : 'Ready to cook'}</Text>;
-  }
+  if (!('issues' in availability)) return <MealStatus label="Ready to cook" tone="ready" />;
   return (
     <View style={entryStyles.group}>
       <Text style={entryStyles.label}>{availability.status === 'check' ? 'Check inventory' : 'Missing ingredients'}</Text>

@@ -17,10 +17,14 @@ export type GroceryItemInput = Pick<GroceryItem, 'name' | 'quantity' | 'unit'>
   & Partial<Pick<GroceryItem, 'brand' | 'preparation'>>;
 
 export function listGroceryItems(database: SQLiteDatabase) {
-  return runDatabaseOperation(database, () => database.getAllAsync<GroceryItem>(
+  return runDatabaseOperation(database, () => readGroceryItems(database));
+}
+
+export function readGroceryItems(database: SQLiteDatabase) {
+  return database.getAllAsync<GroceryItem>(
     `SELECT * FROM grocery_items
      ORDER BY (quantity > 0) DESC, name COLLATE NOCASE, id`,
-  ));
+  );
 }
 
 export function getGroceryItem(database: SQLiteDatabase, id: string) {

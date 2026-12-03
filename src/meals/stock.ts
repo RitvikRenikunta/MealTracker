@@ -11,6 +11,10 @@ export type StockAvailability =
   | { status: 'prepped' | 'cook' }
   | { status: 'shortage' | 'check'; issues: string[] };
 
+export type GroceryAvailability =
+  | { status: 'cook' }
+  | { status: 'shortage' | 'check'; issues: { message: string; ingredientIndexes: number[] }[] };
+
 type Identity = { name: string; brand: string; preparation: string };
 type Supply = {
   item: StockItem;
@@ -22,6 +26,7 @@ type Requirement = {
   ingredient: StockIngredient;
   identity: Identity;
   amount: number;
+  ingredientIndexes: number[];
   matches: { supply: Supply; factor: number }[];
   unknownUnits: Set<string>;
   unknownDetails: Set<string>;
@@ -88,21 +93,23 @@ function combineRequirement(group: readonly Requirement[], ingredient: StockIngr
       if (compareNutritionAmounts(rate, equivalentRate) !== 0) continue;
     }
     requirement.amount += amount * factor;
-    return true;
+    return requirement;
   }
-  return false;
+  return null;
 }
 
-function groupRequirements(ingredients: readonly StockIngredient[], servings: number) {
+function groupRequirements(ingredients: readonly StockIngredient[], batchFraction: number) {
   const groups = new Map<string, Requirement[]>();
-  for (const ingredient of ingredients) {
+  for (const [index, ingredient] of ingredients.entries()) {
     const key = ingredientIdentity(ingredient);
     const groupKey = JSON.stringify(key);
     const group = groups.get(groupKey) ?? [];
-    const amount = ingredient.quantity / servings;
-    if (!combineRequirement(group, ingredient, amount)) {
+    const amount = ingredient.quantity * batchFraction;
+    const combined = combineRequirement(group, ingredient, amount);
+    if (combined) combined.ingredientIndexes.push(index);
+    else {
       group.push({
-        ingredient, identity: key, amount,
+        ingredient, identity: key, amount, ingredientIndexes: [index],
         matches: [], unknownUnits: new Set(), unknownDetails: new Set(),
       });
     }
@@ -200,11 +207,7 @@ function describeIssue(requirement: Requirement, missing: number) {
   return `${needed} of ${name} short`;
 }
 
-export function createStockChecker(
-  ingredients: ReadonlyMap<string, readonly StockIngredient[]>,
-  groceries: readonly StockItem[],
-  preppedMeals: readonly Pick<PreppedMeal, 'recipe_id' | 'servings_on_hand'>[],
-) {
+export function createGroceryChecker(groceries: readonly StockItem[]) {
   const groceriesByName = new Map<string, { item: StockItem; identity: Identity }[]>();
   for (const item of groceries) {
     if (!(item.quantity > 0)) continue;
@@ -214,20 +217,10 @@ export function createStockChecker(
     groceriesByName.set(key.name, entries);
   }
 
-  const preppedServings = new Map<string, number>();
-  for (const meal of preppedMeals) {
-    if (meal.recipe_id !== null) {
-      preppedServings.set(meal.recipe_id, (preppedServings.get(meal.recipe_id) ?? 0) + meal.servings_on_hand);
-    }
-  }
-
-  return (recipe: { id: string; servings: number }): StockAvailability => {
-    const prepared = preppedServings.get(recipe.id) ?? 0;
-    if (prepared >= 1 || compareNutritionAmounts(prepared, 1) === 0) return { status: 'prepped' };
-
-    const requirements = groupRequirements(ingredients.get(recipe.id) ?? [], recipe.servings);
+  return (ingredients: readonly StockIngredient[], batchFraction = 1): GroceryAvailability => {
+    const requirements = groupRequirements(ingredients, batchFraction);
     if (!requirements.length || requirements.some(({ amount }) => !Number.isFinite(amount) || amount <= 0)) {
-      return { status: 'check', issues: ['Check ingredient measurements for this recipe.'] };
+      return { status: 'check', issues: [{ message: 'Check ingredient measurements for this recipe.', ingredientIndexes: [] }] };
     }
     const suppliesByName = new Map<string, Supply[]>();
     for (const requirement of requirements) {
@@ -242,14 +235,38 @@ export function createStockChecker(
       matchStock(requirement, supplies);
     }
 
-    const issues: string[] = [];
+    const issues: Extract<GroceryAvailability, { issues: unknown }>['issues'] = [];
     let needsCheck = false;
     for (const requirement of requirements) {
       const supplied = allocate(requirement, requirement.amount);
       if (compareNutritionAmounts(supplied, requirement.amount) === 0) continue;
-      issues.push(describeIssue(requirement, requirement.amount - supplied));
+      issues.push({
+        message: describeIssue(requirement, requirement.amount - supplied),
+        ingredientIndexes: requirement.ingredientIndexes,
+      });
       needsCheck ||= requirement.unknownUnits.size > 0 || requirement.unknownDetails.size > 0;
     }
     return issues.length ? { status: needsCheck ? 'check' : 'shortage', issues } : { status: 'cook' };
+  };
+}
+
+export function createStockChecker(
+  ingredients: ReadonlyMap<string, readonly StockIngredient[]>,
+  groceries: readonly StockItem[],
+  preppedMeals: readonly Pick<PreppedMeal, 'recipe_id' | 'servings_on_hand'>[],
+) {
+  const groceriesForRecipe = createGroceryChecker(groceries);
+  const preppedServings = new Map<string, number>();
+  for (const meal of preppedMeals) {
+    if (meal.recipe_id !== null) {
+      preppedServings.set(meal.recipe_id, (preppedServings.get(meal.recipe_id) ?? 0) + meal.servings_on_hand);
+    }
+  }
+
+  return (recipe: { id: string; servings: number }): StockAvailability => {
+    const prepared = preppedServings.get(recipe.id) ?? 0;
+    if (prepared >= 1 || compareNutritionAmounts(prepared, 1) === 0) return { status: 'prepped' };
+    const stock = groceriesForRecipe(ingredients.get(recipe.id) ?? [], 1 / recipe.servings);
+    return 'issues' in stock ? { status: stock.status, issues: stock.issues.map(issue => issue.message) } : stock;
   };
 }

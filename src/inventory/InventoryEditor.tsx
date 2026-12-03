@@ -3,9 +3,10 @@ import { useCallback, useRef, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 
 import { Action, EntryScreen, Field, FormError, StorageStatus, entryStyles } from '../components/EntryUI';
+import { confirmMealWarning, mealSavedFeedback } from '../components/mealFeedback';
 import { useDatabase } from '../db/databaseContext';
 import { deleteGroceryItem, saveGroceryItem, type GroceryItem } from '../db/groceryItems';
-import { deletePreppedMeal, savePreppedMeal, type PreppedMeal } from '../db/preppedMeals';
+import { createPreppedMealFromRecipe, deletePreppedMeal, RecipeStockWarning, savePreppedMeal, type PreppedMeal } from '../db/preppedMeals';
 import { listRecipes, type RecipeSummary } from '../db/recipes';
 import { useStorageQuery } from '../db/useStorageQuery';
 import { editableNumber, parseQuantity } from '../nutrition';
@@ -54,7 +55,7 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
   const validUnit = !grocery || !!unit.trim();
   const editable = busy === null;
 
-  async function save() {
+  async function save(allowStockShortage = false) {
     if (!database || inFlight.current) return;
     setAttempted(true);
     setError(null);
@@ -65,12 +66,25 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
     try {
       if (grocery) {
         await saveGroceryItem(database, { name, quantity: amount, unit, brand, preparation }, id);
+      } else if (sourceRecipe) {
+        await createPreppedMealFromRecipe(database, sourceRecipe.id, name, amount, allowStockShortage);
+        mealSavedFeedback();
       } else {
-        await savePreppedMeal(database, { name, servings_on_hand: amount, recipe_id: sourceRecipe?.id ?? recipe?.id }, id);
+        await savePreppedMeal(database, { name, servings_on_hand: amount, recipe_id: recipe?.id }, id);
       }
       close();
-    } catch {
-      setError('Couldn’t save stock. Your changes are still in the form. Try saving again.');
+    } catch (error) {
+      if (error instanceof RecipeStockWarning) {
+        if (focused.current) {
+          const details = error.issues.slice(0, 4).join('\n');
+          const more = error.issues.length > 4 ? '\nSee the recipe for other ingredients to check.' : '';
+          confirmMealWarning('Check ingredients', details + more, 'Create anyway', () => {
+            if (focused.current) void save(true);
+          });
+        }
+      } else {
+        setError('Couldn’t save stock. Your changes are still in the form. Try saving again.');
+      }
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -146,7 +160,7 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
       )}
       {error && <FormError>{error}</FormError>}
       <Action label={busy === 'save' ? 'Saving…' : sourceRecipe ? 'Add to Inventory' : 'Save stock'}
-        onPress={save} disabled={!editable} />
+        onPress={() => { void save(); }} disabled={!editable} />
       {id && (
         <Action label={busy === 'delete' ? 'Deleting…' : `Delete ${entryType}`} tone="destructive"
           onPress={confirmRemoval} disabled={!editable} />

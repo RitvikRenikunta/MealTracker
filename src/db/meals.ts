@@ -1,8 +1,12 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { isDayKey } from '../meals/calendar';
-import { compareNutritionAmounts, portionInServings, portionNutrition, snapshotRecipe, type MealSnapshot, type Portion } from '../meals/nutrition';
+import {
+  compareNutritionAmounts, portionInServings, portionNutrition, snapshotRecipe, summarizeIntake,
+  type MealSnapshot, type Portion,
+} from '../meals/nutrition';
 import { nutrients, type NutrientKey, type NutrientValues } from '../nutrition';
+import { readGoals } from './goals';
 import { runDatabaseOperation } from './operations';
 import type { RecipeSummary } from './recipes';
 
@@ -51,12 +55,14 @@ function readPortion(row: MealRow): Meal {
 }
 
 export function listMealsForDay(database: SQLiteDatabase, day: string) {
-  return runDatabaseOperation(database, async () => {
-    const rows = await database.getAllAsync<MealRow>(
-      'SELECT * FROM meal_logs WHERE local_date = ? ORDER BY created_at DESC, id DESC', day,
-    );
-    return rows.map(readPortion);
-  });
+  return runDatabaseOperation(database, () => readMealsForDay(database, day));
+}
+
+async function readMealsForDay(database: SQLiteDatabase, day: string) {
+  const rows = await database.getAllAsync<MealRow>(
+    'SELECT * FROM meal_logs WHERE local_date = ? ORDER BY created_at DESC, id DESC', day,
+  );
+  return rows.map(readPortion);
 }
 
 export function listMealDays(database: SQLiteDatabase, month: string) {
@@ -86,10 +92,23 @@ export function getMeal(database: SQLiteDatabase, id: string) {
 
 function validateMeal(day: string, snapshot: MealSnapshot, portion: Portion) {
   if (!isDayKey(day)) throw new Error('A valid local date is required.');
-  if (!portionNutrition(snapshot, portion)) throw new Error('A valid portion is required.');
+  const nutrition = portionNutrition(snapshot, portion);
+  if (!nutrition) throw new Error('A valid portion is required.');
+  return nutrition;
 }
 
 export class InsufficientPreppedStockError extends Error {}
+
+export class CalorieLimitWarning extends Error {
+  readonly projectedCalories: number;
+  readonly limit: number;
+
+  constructor(projectedCalories: number, limit: number) {
+    super('This meal would exceed the daily calorie limit.');
+    this.projectedCalories = projectedCalories;
+    this.limit = limit;
+  }
+}
 
 // Called inside the meal log transaction and its database operation queue.
 async function deductPreppedStock(database: SQLiteDatabase, recipeId: string, servings: number, now: string) {
@@ -118,7 +137,7 @@ export function logMeal(
   recipeId: string,
   day: string,
   portion: Portion,
-  { consumePreppedStock = false } = {},
+  { consumePreppedStock = false, allowOverCalorieLimit = false } = {},
 ) {
   return runDatabaseOperation(database, async () => {
     let id: string | undefined;
@@ -131,7 +150,16 @@ export function logMeal(
         'SELECT kcal, protein_g, fiber_g, fat_g, carbs_g FROM recipe_ingredients WHERE recipe_id = ?', recipeId,
       );
       const snapshot = snapshotRecipe({ ...recipe, ingredients });
-      validateMeal(day, snapshot, portion);
+      const nutrition = validateMeal(day, snapshot, portion);
+      if (!allowOverCalorieLimit) {
+        const goals = await readGoals(database, day);
+        if (goals) {
+          const intake = summarizeIntake(await readMealsForDay(database, day));
+          const projectedCalories = (intake.kcal.total ?? 0) + (nutrition.find(item => item.key === 'kcal')?.total ?? 0);
+          const limit = goals.calorie_cap_kcal;
+          if (compareNutritionAmounts(projectedCalories, limit) > 0) throw new CalorieLimitWarning(projectedCalories, limit);
+        }
+      }
       const now = new Date().toISOString();
       if (consumePreppedStock) {
         const servings = portionInServings(snapshot, portion);

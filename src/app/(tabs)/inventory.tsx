@@ -1,6 +1,7 @@
 import { SectionList, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AppIcon } from '../../components/AppIcon';
 import { Action, EntryCardLink, StorageStatus, entryStyles } from '../../components/EntryUI';
 import { listGroceryItems, type GroceryItem } from '../../db/groceryItems';
 import { listPreppedMeals, type PreppedMeal } from '../../db/preppedMeals';
@@ -46,11 +47,18 @@ export default function Inventory() {
         ListHeaderComponent={<Text accessibilityRole="header" style={[entryStyles.title, styles.title]}>Inventory</Text>}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
         renderSectionHeader={({ section }) => (
-          <View style={[entryStyles.group, styles.sectionHeader]}>
-            <Text accessibilityRole="header" style={entryStyles.heading}>{section.title}</Text>
-            {section.result.status === 'ready' && (
-              <Text style={entryStyles.muted}>{section.data.filter(item => onHand(item) > 0).length} in stock</Text>
-            )}
+          <View style={[styles.sectionHeader, section.key === 'prepped' && styles.preppedHeader]}>
+            <View style={styles.headerRow}>
+              <View style={styles.sectionIcon}>
+                <AppIcon name={section.key === 'groceries' ? 'groceries' : 'meal'} color="#205542" size={25} />
+              </View>
+              <View style={styles.sectionLabels}>
+                <Text accessibilityRole="header" style={entryStyles.heading}>{section.title}</Text>
+                {section.result.status === 'ready' && (
+                  <Text style={entryStyles.muted}>{section.data.filter(item => onHand(item) > 0).length} in stock</Text>
+                )}
+              </View>
+            </View>
             {section.result.status !== 'unavailable' && (
               <Action label={section.addLabel} href={{ pathname: '/inventory/[section]', params: { section: section.key } }} />
             )}
@@ -80,10 +88,19 @@ function StockCard({ item, section }: { item: StockEntry; section: string }) {
 
   return (
     <EntryCardLink href={{ pathname: '/inventory/[section]', params: { section, id: item.id } }} hint="Edit stock">
-      <Text style={entryStyles.heading}>{item.name}</Text>
-      <Text style={entryStyles.body}>{editableNumber(quantity)} {unit}</Text>
-      {quantity === 0 && <Text style={entryStyles.error}>Out of stock</Text>}
-      {!!details && <Text style={entryStyles.muted}>{details}</Text>}
+      <View style={styles.itemRow}>
+        <View style={[styles.itemIcon, quantity === 0 && styles.emptyIcon]}>
+          <AppIcon name={section === 'groceries' ? 'groceries' : 'meal'}
+            color={quantity === 0 ? '#8d2722' : '#205542'} size={18} />
+        </View>
+        <View style={styles.sectionLabels}>
+          <Text style={styles.itemName}>{item.name}</Text>
+          <Text style={quantity === 0 ? entryStyles.error : entryStyles.muted}>
+            {quantity === 0 ? 'Out of stock · ' : ''}{editableNumber(quantity)} {unit}
+          </Text>
+          {!!details && <Text style={entryStyles.muted}>{details}</Text>}
+        </View>
+      </View>
     </EntryCardLink>
   );
 }
@@ -91,7 +108,16 @@ function StockCard({ item, section }: { item: StockEntry; section: string }) {
 const styles = StyleSheet.create({
   content: { gap: 0 },
   title: { marginBottom: 20 },
-  sectionHeader: { marginBottom: 12 },
+  sectionHeader: { marginBottom: 12, padding: 14, gap: 12, borderRadius: 18, backgroundColor: '#e6efe5' },
+  preppedHeader: { backgroundColor: '#f0ecdf' },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  sectionIcon: { width: 45, height: 45, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 14, backgroundColor: '#ffffff' },
+  sectionLabels: { flex: 1, gap: 3 },
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  itemIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#edf3eb' },
+  emptyIcon: { backgroundColor: '#fae8e4' },
+  itemName: { color: '#152c25', fontSize: 17, fontWeight: '700' },
   sectionFooter: { marginBottom: 24 },
   separator: { height: 10 },
 });

@@ -1,22 +1,35 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { Alert, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { Action, EntryScreen, FormError, StorageStatus, entryStyles } from '../../components/EntryUI';
+import { MealStatus } from '../../components/MealStatus';
 import { useDatabase } from '../../db/databaseContext';
+import { listGroceryItems } from '../../db/groceryItems';
 import { deleteRecipe, getRecipe } from '../../db/recipes';
 import { useStorageQuery } from '../../db/useStorageQuery';
+import { createGroceryChecker } from '../../meals/stock';
 import { calculateBatchNutrition, formatNumber } from '../../nutrition';
 
 export default function RecipeDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const database = useDatabase();
   const { result, retry } = useStorageQuery(useCallback((connection: SQLiteDatabase) => getRecipe(connection, id), [id]));
+  const stock = useStorageQuery(listGroceryItems);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
   const submitting = useRef(false);
   const recipe = result.status === 'ready' ? result.data : null;
+  const availability = recipe && stock.result.status === 'ready'
+    ? createGroceryChecker(stock.result.data)(recipe.ingredients)
+    : null;
+  const ingredientIssues = new Map<number, string>();
+  if (availability && 'issues' in availability) {
+    for (const issue of availability.issues) {
+      for (const index of issue.ingredientIndexes) ingredientIssues.set(index, issue.message);
+    }
+  }
 
   async function remove() {
     if (!database || submitting.current) return;
@@ -55,6 +68,11 @@ export default function RecipeDetail() {
               {formatNumber(recipe.servings)} servings
               {recipe.cooked_weight_g !== null ? ` · ${formatNumber(recipe.cooked_weight_g)} g cooked` : ''}
             </Text>
+            {availability ? (
+              <MealStatus tone={availability.status === 'cook' ? 'ready' : 'warning'}
+                label={availability.status === 'cook' ? 'You can make the full batch' :
+                  availability.status === 'check' ? 'Check ingredients for the full batch' : 'Missing ingredients for the full batch'} />
+            ) : <StorageStatus status={stock.result.status === 'ready' ? 'loading' : stock.result.status} retry={stock.retry} />}
           </View>
           <View style={entryStyles.card}>
             <Text accessibilityRole="header" style={entryStyles.heading}>Nutrition</Text>
@@ -70,9 +88,12 @@ export default function RecipeDetail() {
           </View>
           <View style={entryStyles.card}>
             <Text accessibilityRole="header" style={entryStyles.heading}>Ingredients</Text>
-            {recipe.ingredients.map(ingredient => (
-              <View key={ingredient.id} style={entryStyles.group}>
-                <Text style={entryStyles.body}>{ingredient.quantity_text} {ingredient.unit} {ingredient.name}</Text>
+            {recipe.ingredients.map((ingredient, index) => (
+              <View key={ingredient.id} style={[entryStyles.group, ingredientIssues.has(index) && styles.shortIngredient]}>
+                <Text style={ingredientIssues.has(index) ? styles.shortName : entryStyles.body}>
+                  {ingredient.quantity_text} {ingredient.unit} {ingredient.name}
+                </Text>
+                {ingredientIssues.has(index) && <Text style={entryStyles.error}>{ingredientIssues.get(index)}</Text>}
                 {(ingredient.brand || ingredient.preparation) && (
                   <Text style={entryStyles.muted}>{[ingredient.brand, ingredient.preparation].filter(Boolean).join(' · ')}</Text>
                 )}
@@ -106,3 +127,8 @@ export default function RecipeDetail() {
     </EntryScreen>
   );
 }
+
+const styles = StyleSheet.create({
+  shortIngredient: { backgroundColor: '#fae8e4', borderColor: '#e6b5af', borderWidth: 1, borderRadius: 10, padding: 10 },
+  shortName: { color: '#8d2722', fontSize: 16, fontWeight: '700' },
+});
