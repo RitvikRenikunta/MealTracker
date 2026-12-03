@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Action, EntryScreen, Field, FormError, entryStyles } from '../components/EntryUI';
+import { TimeField } from '../components/TimeField';
 import { confirmMealWarning, mealSavedFeedback } from '../components/mealFeedback';
 import { useDatabase } from '../db/databaseContext';
 import {
@@ -11,7 +12,7 @@ import {
 import { useLocalDay } from '../hooks/useLocalDay';
 import { editableNumber, formatNumber, nutrients, parseDecimal, parseQuantity, type NutrientKey, type NutrientValues } from '../nutrition';
 import { MonthCalendar } from './MonthCalendar';
-import { formatDay, isTimeKey, localTimeKey } from './calendar';
+import { formatDay, localTimeKey } from './calendar';
 import { describeAmount, formatPortion, portionInServings, portionNutrition, trackerKeys, type MealSnapshot, type PortionUnit } from './nutrition';
 
 type Props =
@@ -27,7 +28,7 @@ export function MealEntryForm(props: Props) {
   const ateOut = 'ateOut' in props || meal?.source === 'ate_out';
   const date = 'day' in props ? props.day : props.meal.day;
   const [day, setDay] = useState(date);
-  const [timeText, setTimeText] = useState(() => meal?.time ?? localTimeKey());
+  const [time, setTime] = useState(() => meal?.time ?? localTimeKey());
   const [unit, setUnit] = useState<PortionUnit>(meal?.portion.unit ?? 'serving');
   const [amountText, setAmountText] = useState(() => editableNumber(meal?.portion.amount ?? 1));
   const [mealName, setMealName] = useState(() => ateOut && meal?.snapshot.name !== ateOutLabel ? meal?.snapshot.name ?? '' : '');
@@ -50,8 +51,6 @@ export function MealEntryForm(props: Props) {
   const amount = parseQuantity(amountText);
   const portion = amount === null ? null : { amount, unit };
   const preview = snapshot && portion ? portionNutrition(snapshot, portion) : null;
-  const time = timeText.trim();
-  const timeInvalid = !isTimeKey(time);
   const stockServings = newRecipe?.consumePreppedStock && snapshot && portion ? portionInServings(snapshot, portion) : null;
   const macroValues: NutrientValues = { kcal: null, protein_g: null, fiber_g: null, fat_g: null, carbs_g: null };
   const invalidMacros = new Set<NutrientKey>();
@@ -84,7 +83,7 @@ export function MealEntryForm(props: Props) {
     if (!database || inFlight.current) return;
     setAttempted(true);
     setError(null);
-    if (timeInvalid || (ateOut ? invalidMacros.size > 0 : !portion || !preview)) return;
+    if (ateOut ? invalidMacros.size > 0 : !portion || !preview) return;
     inFlight.current = true;
     setBusy('save');
     setCalendarMonth(null);
@@ -155,9 +154,7 @@ export function MealEntryForm(props: Props) {
           disabled={busy !== null}
           onPress={() => setCalendarMonth(calendarMonth ? null : day.slice(0, 7))}
         />
-        <Field label="Time consumed (24-hour)" placeholder="e.g. 18:30" value={timeText}
-          onChangeText={setTimeText} autoCorrect={false} editable={busy === null}
-          error={attempted && timeInvalid ? 'Enter a 24-hour time in HH:MM format.' : undefined} />
+        <TimeField label="Time consumed" value={time} onChange={setTime} disabled={busy !== null} />
       </View>
       {calendarMonth && (
         <MonthCalendar month={calendarMonth} selectedDay={day} today={today} onMonthChange={setCalendarMonth}
