@@ -183,6 +183,29 @@ const migrations = [
     CREATE INDEX meal_logs_local_date_local_time ON meal_logs (local_date, local_time, created_at DESC, id DESC);
     CREATE INDEX meal_logs_recipe_id_created_at ON meal_logs (recipe_id, created_at);
   `,
+  `
+    CREATE TABLE workouts_required_time (
+      id TEXT PRIMARY KEY,
+      local_date TEXT NOT NULL CHECK (date(local_date, '+0 days') IS local_date),
+      local_time TEXT NOT NULL CHECK (local_time GLOB '[0-2][0-9]:[0-5][0-9]' AND local_time < '24:00'),
+      activity TEXT NOT NULL CHECK (length(trim(activity)) > 0),
+      duration_minutes REAL NOT NULL CHECK (duration_minutes > 0),
+      calories_burned_kcal REAL CHECK (calories_burned_kcal >= 0),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    ) STRICT;
+
+    INSERT INTO workouts_required_time (id, local_date, local_time, activity, duration_minutes,
+      calories_burned_kcal, created_at, updated_at)
+      SELECT id, local_date, COALESCE(strftime('%H:%M', created_at, 'localtime'), '00:00'),
+        activity, duration_minutes, calories_burned_kcal, created_at, updated_at
+      FROM workouts;
+
+    DROP TABLE workouts;
+    ALTER TABLE workouts_required_time RENAME TO workouts;
+    CREATE INDEX workouts_local_date_created_at ON workouts (local_date DESC, created_at DESC, id DESC);
+    CREATE INDEX workouts_local_date_local_time ON workouts (local_date, local_time ASC, created_at DESC, id DESC);
+  `,
 ];
 
 export async function migrateDatabase(database: SQLiteDatabase) {

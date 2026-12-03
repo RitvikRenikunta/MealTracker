@@ -198,7 +198,7 @@ test('upgrades version 7 without replacing meal times already entered', async ()
 
     database.execAsync = execAsync;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 8);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 9);
     assert.deepEqual(await getMeal(database, recipeMeal), enteredMeal);
     assert.deepEqual(await getMeal(database, ateOut), { ...untimedMeal, time: '13:45' });
   } finally {
@@ -276,7 +276,7 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
 
     failVersionUpdate = false;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 8);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 9);
     assert.equal((await getRecipe(database, recipeId)).name, 'Chili');
     assert.equal((await getMeal(database, logId)).snapshot.name, 'Chili');
     assert.match((await getMeal(database, logId)).time, /^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -314,7 +314,37 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
   }
 });
 
-test('logs, edits, and deletes dated workouts without changing meal totals or goals', async () => {
+test('backfills legacy workouts from their local log time without changing the workout date', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    const execAsync = database.execAsync;
+    database.execAsync = async (sql) => {
+      if (sql === 'PRAGMA user_version = 9;') throw new Error('Stopped at version 8');
+      await execAsync(sql);
+    };
+    await assert.rejects(migrateDatabase(database), /Stopped at version 8/);
+    const day = '2026-12-01';
+    const loggedAt = new Date(2026, 11, 2, 17, 45).toISOString();
+    await database.runAsync(
+      `INSERT INTO workouts (id, local_date, activity, duration_minutes, calories_burned_kcal, created_at, updated_at)
+       VALUES ('legacy', ?, 'Running', 45, 150, ?, ?)`,
+      day, loggedAt, loggedAt,
+    );
+    const legacy = await getWorkout(database, 'legacy');
+
+    database.execAsync = execAsync;
+    await migrateDatabase(database);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 9);
+    assert.deepEqual({ ...await getWorkout(database, 'legacy') }, { ...legacy, local_time: '17:45' });
+    await assert.rejects(database.runAsync('UPDATE workouts SET local_time = NULL WHERE id = ?', 'legacy'), /NOT NULL/);
+    await assert.rejects(database.runAsync("UPDATE workouts SET local_time = '24:00' WHERE id = ?", 'legacy'), /CHECK/);
+  } finally {
+    native.close();
+  }
+});
+
+test('requires workout times, sorts workouts by time within a day, and preserves meal totals and goals', async () => {
   const native = new DatabaseSync(':memory:');
   try {
     const database = useSQLite(native);
@@ -324,20 +354,28 @@ test('logs, edits, and deletes dated workouts without changing meal totals or go
     await saveGoals(database, earlier, { calorie_cap_kcal: 2000, protein_min_g: 130 });
     const recipeId = await saveRecipe(database, recipeInput('Lunch', 450, 25));
     await logMeal(database, recipeId, day, { amount: 1, unit: 'serving' });
-    const input = { local_date: day, activity: ' Walking ', duration_minutes: 30, calories_burned_kcal: 150 };
+    const input = { local_date: day, local_time: '18:30', activity: ' Walking ', duration_minutes: 30, calories_burned_kcal: 150 };
     for (const invalid of [
       { local_date: '2026-02-30' }, { activity: ' ' }, { duration_minutes: 0 },
       { duration_minutes: Infinity }, { calories_burned_kcal: -1 }, { calories_burned_kcal: NaN },
     ]) {
       await assert.rejects(saveWorkout(database, { ...input, ...invalid }));
     }
+    for (const local_time of [undefined, null, '', '7:00', '24:00']) {
+      await assert.rejects(saveWorkout(database, { ...input, local_time }), /valid workout time/);
+    }
     assert.deepEqual(await listWorkouts(database), []);
 
     const walk = await saveWorkout(database, input);
-    const yoga = await saveWorkout(database, { ...input, activity: 'Yoga', calories_burned_kcal: null });
+    const yoga = await saveWorkout(database, { ...input, local_time: '07:00', activity: 'Yoga', calories_burned_kcal: null });
     assert.equal((await getWorkout(database, walk)).activity, 'Walking');
     assert.equal((await getWorkout(database, yoga)).calories_burned_kcal, null);
+    assert.deepEqual((await listWorkouts(database, day)).map(workout => workout.id), [yoga, walk]);
     const createdAt = (await getWorkout(database, walk)).created_at;
+    await assert.rejects(saveWorkout(database, { ...input, local_time: '' }, walk), /valid workout time/);
+    await saveWorkout(database, { ...input, local_time: '00:00' }, walk);
+    assert.equal((await getWorkout(database, walk)).local_time, '00:00');
+    assert.deepEqual((await listWorkouts(database, day)).map(workout => workout.id), [walk, yoga]);
     await saveWorkout(database, { ...input, local_date: earlier, duration_minutes: 25.5, calories_burned_kcal: 0 }, walk);
     assert.equal((await getWorkout(database, walk)).created_at, createdAt);
     assert.equal((await getWorkout(database, walk)).duration_minutes, 25.5);
@@ -362,7 +400,7 @@ test('uses the date-adjusted calorie limit for progress, suggestions, and meal l
     await migrateDatabase(database);
     const day = '2026-12-02';
     const nextDay = '2026-12-03';
-    const workout = { local_date: day, activity: 'Walking', duration_minutes: 45, calories_burned_kcal: 100 };
+    const workout = { local_date: day, local_time: '12:00', activity: 'Walking', duration_minutes: 45, calories_burned_kcal: 100 };
     const walk = await saveWorkout(database, workout);
     const run = await saveWorkout(database, { ...workout, activity: 'Running', calories_burned_kcal: 200 });
     await saveWorkout(database, { ...workout, activity: 'Yoga', calories_burned_kcal: null });

@@ -5,7 +5,7 @@ import { Text, View } from 'react-native';
 import { EntryCardLink, StorageStatus, entryStyles } from '../components/EntryUI';
 import { useStorageQuery } from '../db/useStorageQuery';
 import { listWorkouts, type Workout } from '../db/workouts';
-import { formatDay } from '../meals/calendar';
+import { formatDay, formatTime } from '../meals/calendar';
 import { formatNumber } from '../nutrition';
 
 export function WorkoutCard({ workout, showDate = false }: { workout: Workout; showDate?: boolean }) {
@@ -13,7 +13,10 @@ export function WorkoutCard({ workout, showDate = false }: { workout: Workout; s
   return (
     <EntryCardLink href={{ pathname: '/workouts/[id]', params: { id: workout.id } }} hint="Edit or delete this workout">
       <Text style={entryStyles.label}>{workout.activity}</Text>
-      {showDate && <Text style={entryStyles.muted}>{formatDay(workout.local_date)}</Text>}
+      <Text style={entryStyles.muted}>
+        {showDate ? `${formatDay(workout.local_date)} · ` : ''}
+        {formatTime(workout.local_time)}
+      </Text>
       <Text style={entryStyles.body}>
         {formatNumber(workout.duration_minutes)} min
         {' · '}

@@ -6,7 +6,7 @@ import { Action, EntryScreen, Field, FormError, entryStyles } from '../component
 import { useDatabase } from '../db/databaseContext';
 import { deleteWorkout, saveWorkout, type Workout } from '../db/workouts';
 import { useLocalDay } from '../hooks/useLocalDay';
-import { formatDay } from '../meals/calendar';
+import { formatDay, isTimeKey, localTimeKey } from '../meals/calendar';
 import { MonthCalendar } from '../meals/MonthCalendar';
 import { editableNumber, parseDecimal } from '../nutrition';
 
@@ -14,6 +14,7 @@ export function WorkoutForm({ initialDay, workout }: { initialDay: string; worko
   const database = useDatabase();
   const today = useLocalDay();
   const [day, setDay] = useState(initialDay);
+  const [timeText, setTimeText] = useState(() => workout?.local_time ?? localTimeKey());
   const [calendarMonth, setCalendarMonth] = useState<string | null>(null);
   const [activity, setActivity] = useState(workout?.activity ?? '');
   const [durationText, setDurationText] = useState(() => editableNumber(workout?.duration_minutes));
@@ -31,6 +32,8 @@ export function WorkoutForm({ initialDay, workout }: { initialDay: string; worko
 
   const duration = parseDecimal(durationText);
   const calories = parseDecimal(calorieText);
+  const time = timeText.trim();
+  const timeInvalid = !isTimeKey(time);
   const activityInvalid = !activity.trim();
   const durationInvalid = duration === null || duration <= 0;
   const caloriesInvalid = !!calorieText.trim() && calories === null;
@@ -45,14 +48,14 @@ export function WorkoutForm({ initialDay, workout }: { initialDay: string; worko
     if (!database || inFlight.current) return;
     setAttempted(true);
     setError(null);
-    if (activityInvalid || durationInvalid || caloriesInvalid) return;
+    if (timeInvalid || activityInvalid || durationInvalid || caloriesInvalid) return;
 
     inFlight.current = true;
     setBusy('save');
     setCalendarMonth(null);
     try {
       await saveWorkout(database, {
-        local_date: day, activity, duration_minutes: duration, calories_burned_kcal: calories,
+        local_date: day, local_time: time, activity, duration_minutes: duration, calories_burned_kcal: calories,
       }, workout?.id);
       close();
     } catch {
@@ -94,6 +97,9 @@ export function WorkoutForm({ initialDay, workout }: { initialDay: string; worko
         <Text style={entryStyles.body}>{formatDay(day)}</Text>
         <Action label={calendarMonth ? 'Close calendar' : 'Change date'} tone="secondary"
           disabled={busy !== null} onPress={() => setCalendarMonth(calendarMonth ? null : day.slice(0, 7))} />
+        <Field label="Workout time (24-hour)" placeholder="e.g. 18:30" value={timeText}
+          onChangeText={setTimeText} autoCorrect={false} editable={busy === null}
+          error={attempted && timeInvalid ? 'Enter a 24-hour time in HH:MM format.' : undefined} />
       </View>
       {calendarMonth && (
         <MonthCalendar month={calendarMonth} selectedDay={day} today={today} onMonthChange={setCalendarMonth}
