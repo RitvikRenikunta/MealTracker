@@ -9,6 +9,7 @@ import { useDatabase } from '../../db/databaseContext';
 import { listGroceryItems } from '../../db/groceryItems';
 import { deleteRecipe, getRecipe } from '../../db/recipes';
 import { useStorageQuery } from '../../db/useStorageQuery';
+import { formatDay } from '../../meals/calendar';
 import { createGroceryChecker } from '../../meals/stock';
 import { calculateBatchNutrition, formatNumber } from '../../nutrition';
 
@@ -67,6 +68,9 @@ export default function RecipeDetail() {
             <Text style={entryStyles.muted}>
               {formatNumber(recipe.servings)} servings
               {recipe.cooked_weight_g !== null ? ` · ${formatNumber(recipe.cooked_weight_g)} g cooked` : ''}
+            </Text>
+            <Text style={entryStyles.muted}>
+              {recipe.last_logged_date ? `Last logged ${formatDay(recipe.last_logged_date)}` : 'Never logged'}
             </Text>
             {availability ? (
               <MealStatus tone={availability.status === 'cook' ? 'ready' : 'warning'}

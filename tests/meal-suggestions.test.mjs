@@ -19,7 +19,8 @@ const hook = registerHooks({
 const { getGoals, saveGoals } = await import('../src/db/goals.ts');
 const { deleteGroceryItem, getGroceryItem, listGroceryItems, saveGroceryItem } = await import('../src/db/groceryItems.ts');
 const {
-  listMealDays, listMealsForDay, logMeal, deleteMeal, getMeal, saveAteOutMeal, CalorieLimitWarning, InsufficientPreppedStockError,
+  listMealDays, listMealsForDay, logMeal, updateMeal, deleteMeal, getMeal, saveAteOutMeal,
+  CalorieLimitWarning, InsufficientPreppedStockError,
 } = await import('../src/db/meals.ts');
 const { migrateDatabase } = await import('../src/db/migrations.ts');
 const {
@@ -37,6 +38,33 @@ hook.deregister();
 const goals = { effective_date: '2026-12-01', calorie_cap_kcal: 2000, protein_min_g: 130 };
 const total = (kcal, protein, complete = true) => ({
   kcal: { total: kcal, complete }, protein_g: { total: protein, complete },
+});
+
+test('recipe details use the latest linked consumption date, including after meal edits or deletion', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const recipeId = await saveRecipe(database, recipeInput('Chili', 450, 25));
+    assert.equal((await getRecipe(database, recipeId)).last_logged_date, null);
+
+    const portion = { amount: 1, unit: 'serving' };
+    const latestId = await logMeal(database, recipeId, '2026-12-02', portion);
+    const backdatedId = await logMeal(database, recipeId, '2026-11-30', portion);
+    await saveAteOutMeal(database, {
+      day: '2026-12-03', name: 'Chili', values: ingredient(450, 25),
+    });
+    assert.equal((await getRecipe(database, recipeId)).last_logged_date, '2026-12-02');
+
+    await updateMeal(database, latestId, '2026-11-29', portion);
+    assert.equal((await getRecipe(database, recipeId)).last_logged_date, '2026-11-30');
+    await deleteMeal(database, backdatedId);
+    assert.equal((await getRecipe(database, recipeId)).last_logged_date, '2026-11-29');
+    await deleteMeal(database, latestId);
+    assert.equal((await getRecipe(database, recipeId)).last_logged_date, null);
+  } finally {
+    native.close();
+  }
 });
 const budget = getSuggestionBudget(total(1550, 100), goals);
 const ingredient = (kcal, protein_g) => ({

@@ -31,6 +31,7 @@ type RecipeFields = {
 export type RecipeInput = RecipeFields & { ingredients: IngredientInput[]; instructions: string[] };
 export type Recipe = RecipeFields & {
   id: string;
+  last_logged_date: string | null;
   ingredients: (IngredientInput & { id: string; foodSource: FoodSource | null })[];
   instructions: { position: number; body: string }[];
 };
@@ -75,8 +76,10 @@ export function listSuggestionRecipes(database: SQLiteDatabase) {
 }
 export function getRecipe(database: SQLiteDatabase, id: string) {
   return runDatabaseOperation(database, async (): Promise<Recipe | null> => {
-    const recipe = await database.getFirstAsync<RecipeFields & { id: string }>(
-      'SELECT id, name, servings, cooked_weight_g FROM recipes WHERE id = ?',
+    const recipe = await database.getFirstAsync<Omit<Recipe, 'ingredients' | 'instructions'>>(
+      `SELECT r.id, r.name, r.servings, r.cooked_weight_g,
+        (SELECT MAX(m.local_date) FROM meal_logs AS m WHERE m.recipe_id = r.id) AS last_logged_date
+       FROM recipes AS r WHERE r.id = ?`,
       id,
     );
     if (!recipe) return null;
