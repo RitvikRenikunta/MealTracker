@@ -1,5 +1,8 @@
 import type { IngredientInput, Recipe, RecipeInput } from '../db/recipes';
-import { editableNumber, nutrients, parseDecimal, parseQuantity, type NutrientKey, type NutrientValues } from '../nutrition';
+import {
+  editableNumber, missingRequiredIngredientNutrients, nutrients, parseDecimal, parseQuantity, requiredIngredientNutrients,
+  type NutrientKey, type NutrientValues,
+} from '../nutrition';
 import { preparationKey, resolveFood, type FoodSource } from '../usda/conversion';
 
 export type IngredientDraft = Record<NutrientKey, string> & {
@@ -104,13 +107,13 @@ export function validateRecipeDraft(draft: RecipeDraft) {
     const linked = linkedNutrition(ingredient);
     if (ingredient.foodSource && !linked) {
       errors[`${key}.foodSource`] = 'Check the food match and conversion, or enter nutrition manually.';
-    } else if (linked && linked.values.kcal === null) {
-      errors[`${key}.foodSource`] = 'This food has no usable calories. Enter nutrition manually or choose a different food.';
+    } else if (linked && missingRequiredIngredientNutrients(linked.values).length) {
+      errors[`${key}.foodSource`] = 'USDA nutrition must include calories and protein. Enter nutrition manually or choose a different food.';
     }
     for (const nutrient of ingredient.foodSource ? [] : nutrients) {
       const text = ingredient[nutrient.key].trim();
-      if (nutrient.key === 'kcal' && !text) {
-        errors[`${key}.kcal`] = 'Enter calories for this ingredient. Use 0 if it has none.';
+      if (!text && requiredIngredientNutrients.some(required => required.key === nutrient.key)) {
+        errors[`${key}.${nutrient.key}`] = `Enter ${nutrient.label.toLowerCase()} for this ingredient. Use 0 if it has none.`;
       } else if (text && parseDecimal(text) === null) {
         errors[`${key}.${nutrient.key}`] = 'Enter zero or a positive number.';
       }

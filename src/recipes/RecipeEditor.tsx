@@ -5,7 +5,7 @@ import { StyleSheet, Switch, Text, View } from 'react-native';
 import { Action, EntryScreen, Field, FormError, StorageStatus, entryStyles } from '../components/EntryUI';
 import { useDatabase } from '../db/databaseContext';
 import { saveRecipe, type Recipe } from '../db/recipes';
-import { nutrients, type NutrientKey } from '../nutrition';
+import { nutrients, requiredIngredientNutrients, type NutrientKey } from '../nutrition';
 import { FoodConversion, FoodLookup } from '../usda/FoodLookup';
 import { preparationKey } from '../usda/conversion';
 import {
@@ -13,7 +13,7 @@ import {
   validateRecipeDraft, type IngredientDraft,
 } from './recipeDraft';
 
-const optionalNutrients = nutrients.filter(({ key }) => key !== 'kcal');
+const optionalNutrients = nutrients.filter(({ key }) => !requiredIngredientNutrients.some(nutrient => nutrient.key === key));
 
 export function RecipeEditor({ initial }: { initial?: Recipe }) {
   const database = useDatabase();
@@ -207,8 +207,10 @@ function IngredientEditor({ ingredient, position, saving, errors, update, remove
             <Text style={entryStyles.muted}>
               Enter nutrition for {measurementKey(ingredient) ? `${ingredient.quantity.trim()} ${ingredient.unit.trim()}` : 'the full ingredient amount'}.
             </Text>
-            <Field label="Calories (kcal, required)" inputMode="decimal" value={ingredient.kcal} editable={!saving}
-              error={errors[`${ingredient.key}.kcal`]} onChangeText={value => updateNutrient('kcal', value)} />
+            {requiredIngredientNutrients.map(({ key, label, unit }) => (
+              <Field key={key} label={`${label} (${unit}, required)`} inputMode="decimal" value={ingredient[key]} editable={!saving}
+                error={errors[`${ingredient.key}.${key}`]} onChangeText={value => updateNutrient(key, value)} />
+            ))}
           </View>
           {!review && <Action label={showNutrition ? 'Hide optional nutrition' : 'Add optional nutrition'} tone="secondary"
             disabled={saving} onPress={() => setExpanded(!showNutrition)} />}

@@ -9,6 +9,12 @@ export const nutrients = [
 export type NutrientKey = (typeof nutrients)[number]['key'];
 export type NutrientValues = Record<NutrientKey, number | null>;
 
+export const requiredIngredientNutrients = nutrients.filter(({ key }) => key === 'kcal' || key === 'protein_g');
+
+export function missingRequiredIngredientNutrients(values: NutrientValues) {
+  return requiredIngredientNutrients.filter(({ key }) => values[key] == null);
+}
+
 const fractionSymbols: Record<string, string> = {
   '¼': '1/4', '½': '1/2', '¾': '3/4',
   '⅐': '1/7', '⅑': '1/9', '⅒': '1/10', '⅓': '1/3', '⅔': '2/3',

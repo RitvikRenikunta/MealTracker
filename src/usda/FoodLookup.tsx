@@ -3,7 +3,7 @@ import { ActivityIndicator, Modal, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Action, EntryScreen, Field, FormError, entryStyles } from '../components/EntryUI';
-import { editableNumber, formatNumber, nutrients, parseQuantity, type NutrientValues } from '../nutrition';
+import { editableNumber, formatNumber, missingRequiredIngredientNutrients, nutrients, parseQuantity, type NutrientValues } from '../nutrition';
 import { fetchFood, searchFoods } from './client';
 import { matchingPortions, measurementKey, resolveFood, type Conversion, type FoodSource } from './conversion';
 import type { FoodDetails, FoodIdentity, FoodKind } from './food';
@@ -45,6 +45,7 @@ export function FoodLookup({ name, initialBrand, measurement, onClose, onApply, 
   const currentDetail = detail?.key === detailKey ? detail : null;
   const food = currentDetail && 'data' in currentDetail ? currentDetail.data : undefined;
   const resolved = food ? resolveFood(food, measurement, conversion) : null;
+  const usableNutrition = resolved && !missingRequiredIngredientNutrients(resolved.values).length ? resolved : null;
 
   useEffect(() => {
     if (term.length < 2 || selectedId !== null) return;
@@ -125,8 +126,8 @@ export function FoodLookup({ name, initialBrand, measurement, onClose, onApply, 
                   <>
                     <FoodConversion food={currentDetail.data} measurement={measurement} conversion={conversion}
                       onChoose={setConversion} />
-                    <Action label="Apply USDA nutrition" disabled={!resolved || resolved.values.kcal === null}
-                      onPress={() => { if (resolved && resolved.values.kcal !== null) onApply(resolved.source); }} />
+                    <Action label="Apply USDA nutrition" disabled={!usableNutrition}
+                      onPress={() => { if (usableNutrition) onApply(usableNutrition.source); }} />
                   </>
                 )}
             </>
@@ -159,6 +160,7 @@ export function FoodConversion({ food, measurement, conversion, onChoose, disabl
 }) {
   const key = measurementKey(measurement);
   const resolved = resolveFood(food, measurement, conversion);
+  const missingNutrition = resolved ? missingRequiredIngredientNutrients(resolved.values) : [];
   const portions = matchingPortions(food, measurement.unit);
   const basis = food.basis;
   const amount = `${measurement.quantity.trim()} ${measurement.unit.trim()}`;
@@ -211,7 +213,9 @@ export function FoodConversion({ food, measurement, conversion, onChoose, disabl
                   {label} · {resolved.values[nutrient] === null ? 'Unknown' : `${formatNumber(resolved.values[nutrient])} ${unit}`}
                 </Text>
               ))}
-              {resolved.values.kcal === null && <FormError>USDA does not report usable calories. Choose another food or enter nutrition manually.</FormError>}
+              {missingNutrition.length > 0 && (
+                <FormError>{`USDA does not report usable ${missingNutrition.map(({ label }) => label.toLowerCase()).join(' and ')}. Choose another food or enter nutrition manually.`}</FormError>
+              )}
             </>
           )}
         </>

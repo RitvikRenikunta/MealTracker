@@ -230,9 +230,10 @@ test('uses one SQLite query, rejects partial nutrition, and updates after recipe
     await saveGoals(database, goals.effective_date, { calorie_cap_kcal: 450, protein_min_g: 30 });
     const suggestionRecipe = recipeInput('Dinner', 430, 32);
     const id = await saveRecipe(database, suggestionRecipe);
-    await saveRecipe(database, {
-      ...recipeInput('Incomplete', 10, 60), ingredients: [ingredient(10, 60), ingredient(0, null)],
+    const legacyId = await saveRecipe(database, {
+      ...recipeInput('Incomplete', 10, 60), ingredients: [ingredient(10, 60), ingredient(0, 0)],
     });
+    await database.runAsync('UPDATE recipe_ingredients SET protein_g = NULL WHERE recipe_id = ? AND position = 1', legacyId);
     const before = queries;
     const candidates = await listSuggestionRecipes(database);
     assert.equal(queries - before, 1);
@@ -620,6 +621,38 @@ const riceFood = {
     { label: 'cup, packed', amount: 1, measure: 'cup', modifier: 'packed', equivalent: 190, unit: 'g' },
   ],
 };
+
+test('requires ingredient protein in manual and USDA nutrition while accepting zero', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const input = recipeInput('Rice', 130, null);
+    await assert.rejects(saveRecipe(database, input), /Protein is required/);
+
+    const draft = toRecipeDraft();
+    draft.name = 'Rice';
+    const row = draft.ingredients[0];
+    Object.assign(row, { name: 'Rice', quantity: '100', unit: 'g', kcal: '130', nutritionMeasurement: '[100,"g"]' });
+    assert.match(validateRecipeDraft(draft).errors[`${row.key}.protein_g`], /Enter protein/);
+    row.protein_g = '0';
+    const { recipe } = validateRecipeDraft(draft);
+    assert.equal(recipe.ingredients[0].protein_g, 0);
+    const id = await saveRecipe(database, recipe);
+    assert.equal((await getRecipe(database, id)).ingredients[0].protein_g, 0);
+
+    const incompleteFood = { ...riceFood, nutrients: { ...riceFood.nutrients, protein_g: null } };
+    row.foodSource = resolveFood(incompleteFood, row, null).source;
+    assert.match(validateRecipeDraft(draft).errors[`${row.key}.foodSource`], /calories and protein/);
+    await assert.rejects(saveRecipe(database, {
+      ...recipe, ingredients: [{ ...recipe.ingredients[0], foodSource: row.foodSource }],
+    }), /Protein is required/);
+    row.foodSource = resolveFood(riceFood, row, null).source;
+    assert.equal(validateRecipeDraft(draft).recipe.ingredients[0].protein_g, 2.7);
+  } finally {
+    native.close();
+  }
+});
 
 test('uses applicable saved food conversions and flags ambiguous units or preparation', () => {
   const rice = stock('Rice', 1, 'cup', { preparation: 'cooked' });
