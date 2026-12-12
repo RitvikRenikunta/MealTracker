@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 
 import { Action, EntryScreen, Field, FormError, StorageStatus, entryStyles } from '../components/EntryUI';
 import { useDatabase } from '../db/databaseContext';
@@ -161,6 +161,11 @@ function IngredientEditor({ ingredient, position, saving, errors, update, remove
           error={errors[`${ingredient.key}.${field}`]}
           onChangeText={value => update(previous => ({ ...previous, [field]: value }))} />
       ))}
+      <View style={[entryStyles.row, { justifyContent: 'space-between' }]}>
+        <Text style={entryStyles.label}>Required ingredient</Text>
+        <Switch accessibilityLabel="Required ingredient" value={ingredient.required} disabled={saving}
+          onValueChange={required => update(previous => ({ ...previous, required }))} />
+      </View>
       <Action label={source ? 'Replace USDA match' : 'Look up ingredient'} tone="secondary"
         disabled={saving} onPress={() => setLookupOpen(true)} />
       {lookupOpen && (

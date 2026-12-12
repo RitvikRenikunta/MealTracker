@@ -26,10 +26,9 @@ export default function RecipeDetail() {
     ? createGroceryChecker(stock.result.data)(recipe.ingredients)
     : null;
   const ingredientIssues = new Map<number, string>();
-  if (availability && 'issues' in availability) {
-    for (const issue of availability.issues) {
-      for (const index of issue.ingredientIndexes) ingredientIssues.set(index, issue.message);
-    }
+  const requiredIssues = availability && 'issues' in availability ? availability.issues : [];
+  for (const issue of [...requiredIssues, ...(availability?.optionalIssues ?? [])]) {
+    for (const index of issue.ingredientIndexes) ingredientIssues.set(index, issue.message);
   }
 
   async function remove() {
@@ -74,7 +73,7 @@ export default function RecipeDetail() {
             </Text>
             {availability ? (
               <MealStatus tone={availability.status === 'cook' ? 'ready' : 'warning'}
-                label={availability.status === 'cook' ? 'You can make the full batch' :
+                label={availability.status === 'cook' ? (availability.optionalIssues ? 'Required ingredients available' : 'You can make the full batch') :
                   availability.status === 'check' ? 'Check ingredients for the full batch' : 'Missing ingredients for the full batch'} />
             ) : <StorageStatus status={stock.result.status === 'ready' ? 'loading' : stock.result.status} retry={stock.retry} />}
           </View>
@@ -92,23 +91,29 @@ export default function RecipeDetail() {
           </View>
           <View style={entryStyles.card}>
             <Text accessibilityRole="header" style={entryStyles.heading}>Ingredients</Text>
-            {recipe.ingredients.map((ingredient, index) => (
-              <View key={ingredient.id} style={[entryStyles.group, ingredientIssues.has(index) && styles.shortIngredient]}>
-                <Text style={ingredientIssues.has(index) ? styles.shortName : entryStyles.body}>
-                  {ingredient.quantity_text} {ingredient.unit} {ingredient.name}
-                </Text>
-                {ingredientIssues.has(index) && <Text style={entryStyles.error}>{ingredientIssues.get(index)}</Text>}
-                {(ingredient.brand || ingredient.preparation) && (
-                  <Text style={entryStyles.muted}>{[ingredient.brand, ingredient.preparation].filter(Boolean).join(' · ')}</Text>
-                )}
-                {ingredient.foodSource && (
-                  <Text style={entryStyles.muted}>
-                    USDA FoodData Central · {ingredient.foodSource.food.description}
-                    {ingredient.foodSource.food.brand ? ` · ${ingredient.foodSource.food.brand}` : ''}
+            {recipe.ingredients.map((ingredient, index) => {
+              const issue = ingredientIssues.get(index);
+              const issueColor = ingredient.required ? styles.requiredIssue : styles.optionalIssue;
+              return (
+                <View key={ingredient.id} style={[entryStyles.group, issue && styles.highlightedIngredient,
+                  issue && (ingredient.required ? styles.requiredShortage : styles.optionalShortage)]}>
+                  <Text style={[entryStyles.body, issue && styles.shortName, issue && issueColor]}>
+                    {ingredient.quantity_text} {ingredient.unit} {ingredient.name}
+                    {!ingredient.required && ' · Optional'}
                   </Text>
-                )}
-              </View>
-            ))}
+                  {issue && <Text style={[entryStyles.muted, issueColor]}>{issue}</Text>}
+                  {(ingredient.brand || ingredient.preparation) && (
+                    <Text style={entryStyles.muted}>{[ingredient.brand, ingredient.preparation].filter(Boolean).join(' · ')}</Text>
+                  )}
+                  {ingredient.foodSource && (
+                    <Text style={entryStyles.muted}>
+                      USDA FoodData Central · {ingredient.foodSource.food.description}
+                      {ingredient.foodSource.food.brand ? ` · ${ingredient.foodSource.food.brand}` : ''}
+                    </Text>
+                  )}
+                </View>
+              );
+            })}
           </View>
           {recipe.instructions.length > 0 && (
             <View style={entryStyles.card}>
@@ -133,6 +138,10 @@ export default function RecipeDetail() {
 }
 
 const styles = StyleSheet.create({
-  shortIngredient: { backgroundColor: '#fae8e4', borderColor: '#e6b5af', borderWidth: 1, borderRadius: 10, padding: 10 },
-  shortName: { color: '#8d2722', fontSize: 16, fontWeight: '700' },
+  highlightedIngredient: { borderWidth: 1, borderRadius: 10, padding: 10 },
+  requiredShortage: { backgroundColor: '#fae8e4', borderColor: '#e6b5af' },
+  optionalShortage: { backgroundColor: '#fff3cd', borderColor: '#e1c36a' },
+  requiredIssue: { color: '#8d2722' },
+  optionalIssue: { color: '#6b4b00' },
+  shortName: { fontWeight: '700' },
 });

@@ -46,13 +46,15 @@ export default function Recipes() {
           ? <Text style={entryStyles.muted}>{term ? 'No recipes match your search.' : 'No recipes saved yet.'}</Text>
           : <StorageStatus status={result.status} retry={retry} />}
         renderItem={({ item }) => {
-          const status = checkGroceries?.(inventory?.ingredients.get(item.id) ?? []).status;
+          const availability = checkGroceries?.(inventory?.ingredients.get(item.id) ?? []);
+          const status = availability?.status;
           return (
             <EntryCardLink href={{ pathname: '/recipes/[id]', params: { id: item.id } }}>
               <Text style={entryStyles.heading}>{item.name}</Text>
               <Text style={entryStyles.muted}>{formatNumber(item.servings)} {item.servings === 1 ? 'serving' : 'servings'}</Text>
               {status && <MealStatus tone={status === 'cook' ? 'ready' : 'warning'}
-                label={status === 'cook' ? 'Can make full batch' : status === 'check' ? 'Check ingredients' : 'Missing ingredients'} />}
+                label={status === 'cook' ? (availability?.optionalIssues ? 'Required ingredients available' : 'Can make full batch') :
+                  status === 'check' ? 'Check ingredients' : 'Missing ingredients'} />}
             </EntryCardLink>
           );
         }}

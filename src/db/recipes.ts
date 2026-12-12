@@ -19,6 +19,7 @@ export type IngredientInput = NutrientValues & {
   unit: string;
   brand: string | null;
   preparation: string | null;
+  required?: boolean;
   foodSource?: FoodSource | null;
 };
 
@@ -32,7 +33,7 @@ export type RecipeInput = RecipeFields & { ingredients: IngredientInput[]; instr
 export type Recipe = RecipeFields & {
   id: string;
   last_logged_date: string | null;
-  ingredients: (IngredientInput & { id: string; foodSource: FoodSource | null })[];
+  ingredients: (IngredientInput & { id: string; required: boolean; foodSource: FoodSource | null })[];
   instructions: { position: number; body: string }[];
 };
 
@@ -84,9 +85,11 @@ export function getRecipe(database: SQLiteDatabase, id: string) {
     );
     if (!recipe) return null;
 
-    const rows = await database.getAllAsync<Omit<Recipe['ingredients'][number], 'foodSource'> & { snapshot_json: string | null }>(
+    const rows = await database.getAllAsync<Omit<Recipe['ingredients'][number], 'foodSource' | 'required'> & {
+      required: 0 | 1; snapshot_json: string | null;
+    }>(
       `SELECT i.id, i.name, i.quantity_text, i.quantity, i.unit, i.brand, i.preparation, i.kcal, i.protein_g,
-              i.fiber_g, i.fat_g, i.carbs_g, source.snapshot_json
+              i.fiber_g, i.fat_g, i.carbs_g, i.required, source.snapshot_json
        FROM recipe_ingredients AS i
        LEFT JOIN recipe_ingredient_food_sources AS source ON source.ingredient_id = i.id
        WHERE i.recipe_id = ? ORDER BY i.position`,
@@ -96,8 +99,9 @@ export function getRecipe(database: SQLiteDatabase, id: string) {
       'SELECT position, body FROM instructions WHERE recipe_id = ? ORDER BY position',
       id,
     );
-    const ingredients = rows.map(({ snapshot_json, ...ingredient }) => ({
+    const ingredients = rows.map(({ snapshot_json, required, ...ingredient }) => ({
       ...ingredient,
+      required: required === 1,
       foodSource: snapshot_json === null ? null : readFoodSource(snapshot_json),
     }));
     return { ...recipe, ingredients, instructions };
@@ -170,12 +174,12 @@ export function saveRecipe(database: SQLiteDatabase, recipe: RecipeInput, id?: s
         const inserted = await database.getFirstAsync<{ id: string }>(
           `INSERT INTO recipe_ingredients
              (id, recipe_id, position, name, quantity_text, quantity, unit, brand, preparation,
-              kcal, protein_g, fiber_g, fat_g, carbs_g)
-           VALUES (coalesce(?, lower(hex(randomblob(16)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+              kcal, protein_g, fiber_g, fat_g, carbs_g, required)
+           VALUES (coalesce(?, lower(hex(randomblob(16)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
           ingredient.id ?? null, recipeId, position, ingredient.name.trim(),
           ingredient.quantity_text, ingredient.quantity, ingredient.unit.trim(),
           ingredient.brand, ingredient.preparation, ingredient.kcal, ingredient.protein_g,
-          ingredient.fiber_g, ingredient.fat_g, ingredient.carbs_g,
+          ingredient.fiber_g, ingredient.fat_g, ingredient.carbs_g, Number(ingredient.required ?? true),
         );
         if (!inserted) throw new Error('Ingredient could not be saved.');
         if (ingredient.foodSource) {

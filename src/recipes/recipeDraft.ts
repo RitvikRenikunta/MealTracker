@@ -10,13 +10,14 @@ export type IngredientDraft = Record<NutrientKey, string> & {
   unit: string;
   brand: string;
   preparation: string;
+  required: boolean;
   nutritionMeasurement: string;
   foodSource: FoodSource | null;
 };
 
 export function newIngredient(key: string): IngredientDraft {
   return {
-    key, name: '', quantity: '', unit: '', brand: '', preparation: '', nutritionMeasurement: '', foodSource: null,
+    key, name: '', quantity: '', unit: '', brand: '', preparation: '', required: true, nutritionMeasurement: '', foodSource: null,
     kcal: '', protein_g: '', fiber_g: '', fat_g: '', carbs_g: '',
   };
 }
@@ -120,7 +121,7 @@ export function validateRecipeDraft(draft: RecipeDraft) {
 
     return {
       id, name: ingredient.name.trim(), quantity_text: quantityText.trim(), quantity: quantity ?? 0,
-      unit, brand: ingredient.brand.trim() || null, preparation: ingredient.preparation.trim() || null,
+      unit, brand: ingredient.brand.trim() || null, preparation: ingredient.preparation.trim() || null, required: ingredient.required,
       kcal: parseDecimal(ingredient.kcal), protein_g: parseDecimal(ingredient.protein_g),
       fiber_g: parseDecimal(ingredient.fiber_g), fat_g: parseDecimal(ingredient.fat_g),
       carbs_g: parseDecimal(ingredient.carbs_g),

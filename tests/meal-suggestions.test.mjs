@@ -33,6 +33,7 @@ const { describeProgress, portionNutrition, snapshotRecipe, summarizeIntake } = 
 const { createGroceryChecker, createStockChecker } = await import('../src/meals/stock.ts');
 const { getSuggestionBudget, rankMealSuggestions } = await import('../src/meals/suggestions.ts');
 const { parseQuantity } = await import('../src/nutrition.ts');
+const { newIngredient, toRecipeDraft, validateRecipeDraft } = await import('../src/recipes/recipeDraft.ts');
 const { resolveFood } = await import('../src/usda/conversion.ts');
 hook.deregister();
 
@@ -174,6 +175,19 @@ function useSQLite(native, onRead = () => {}) {
   };
 }
 
+async function insertLegacyChili(database, protein) {
+  const id = 'legacy-chili';
+  const now = new Date().toISOString();
+  await database.runAsync(`
+    INSERT INTO recipes (id, name, servings, created_at, updated_at) VALUES (?, 'Chili', 1, ?, ?)
+  `, id, now, now);
+  await database.runAsync(`
+    INSERT INTO recipe_ingredients (id, recipe_id, position, name, quantity_text, quantity, unit, kcal, protein_g)
+    VALUES ('legacy-ingredient', ?, 0, 'Ingredient', '100', 100, 'g', 400, ?)
+  `, id, protein);
+  return id;
+}
+
 test('upgrades version 7 without replacing meal times already entered', async () => {
   const native = new DatabaseSync(':memory:');
   try {
@@ -188,7 +202,7 @@ test('upgrades version 7 without replacing meal times already entered', async ()
 
     const day = '2026-12-02';
     const portion = { amount: 1, unit: 'serving' };
-    const recipeId = await saveRecipe(database, recipeInput('Chili', 400, 30));
+    const recipeId = await insertLegacyChili(database, 30);
     const recipeMeal = await logMeal(database, recipeId, day, portion, { time: '18:30' });
     const ateOut = await saveAteOutMeal(database, { day, time: '12:15', name: 'Lunch out', values: ingredient(450, 30) });
     const enteredMeal = await getMeal(database, recipeMeal);
@@ -198,7 +212,8 @@ test('upgrades version 7 without replacing meal times already entered', async ()
 
     database.execAsync = execAsync;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 10);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 11);
+    assert.equal((await getRecipe(database, recipeId)).ingredients[0].required, true);
     assert.deepEqual(await getMeal(database, recipeMeal), enteredMeal);
     assert.deepEqual(await getMeal(database, ateOut), { ...untimedMeal, time: '13:45' });
   } finally {
@@ -264,7 +279,7 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
     assert.deepEqual(await database.getAllAsync(
       "SELECT name FROM sqlite_schema WHERE name IN ('grocery_items', 'prepped_meals')",
     ), []);
-    const recipeId = await saveRecipe(database, recipeInput('Chili', 400, 32));
+    const recipeId = await insertLegacyChili(database, 32);
     const logId = 'legacy-recipe-meal';
     await database.runAsync(`
       INSERT INTO meal_logs (
@@ -276,7 +291,7 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
 
     failVersionUpdate = false;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 10);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 11);
     assert.equal((await getRecipe(database, recipeId)).name, 'Chili');
     assert.equal((await getMeal(database, logId)).snapshot.name, 'Chili');
     assert.match((await getMeal(database, logId)).time, /^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -335,7 +350,7 @@ test('backfills legacy workouts from their local log time without changing the w
 
     database.execAsync = execAsync;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 10);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 11);
     assert.deepEqual({ ...await getWorkout(database, 'legacy') }, { ...legacy, local_time: '17:45' });
     await assert.rejects(database.runAsync('UPDATE workouts SET local_time = NULL WHERE id = ?', 'legacy'), /NOT NULL/);
     await assert.rejects(database.runAsync("UPDATE workouts SET local_time = '24:00' WHERE id = ?", 'legacy'), /CHECK/);
@@ -749,6 +764,42 @@ test('identifies the ingredient rows that are short for a full batch', () => {
     status: 'shortage', issues: [{ message: '1 egg short', ingredientIndexes: [0, 2] }],
   });
   assert.deepEqual(check(ingredients, 0.5), { status: 'cook' });
+});
+
+test('checks optional shortages separately and reserves shared stock for required ingredients', () => {
+  const ingredients = [{ ...stock('Eggs', 1, 'each'), required: false }, stock('Eggs', 1, 'each')];
+  const optionalIssues = [{ message: '1 egg short', ingredientIndexes: [0] }];
+  assert.deepEqual(createGroceryChecker([stock('Eggs', 1, 'each')])(ingredients), { status: 'cook', optionalIssues });
+  assert.deepEqual(createGroceryChecker([])(ingredients), {
+    status: 'shortage', issues: [{ message: '1 egg short', ingredientIndexes: [1] }], optionalIssues,
+  });
+});
+
+test('saves optional ingredients from the recipe editor and allows cooking without them', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    assert.equal(newIngredient('new').required, true);
+    const id = await saveRecipe(database, recipeInput('Chili', 400, 30));
+    const saved = await getRecipe(database, id);
+    assert.equal(saved.ingredients[0].required, true);
+    const draft = toRecipeDraft(saved);
+    draft.ingredients[0].required = false;
+    const { recipe } = validateRecipeDraft(draft);
+    await saveRecipe(database, recipe, id);
+    const edited = await getRecipe(database, id);
+    assert.equal(toRecipeDraft(edited).ingredients[0].required, false);
+    assert.equal(edited.ingredients[0].kcal, 400);
+
+    const inputs = await loadSuggestionInputs(database);
+    const check = createStockChecker(inputs.ingredients, inputs.groceries, inputs.preppedMeals);
+    assert.deepEqual(check(edited), { status: 'cook' });
+    const prepped = await createPreppedMealFromRecipe(database, id, edited.name, 1);
+    assert.equal((await getPreppedMeal(database, prepped)).servings_on_hand, 1);
+  } finally {
+    native.close();
+  }
 });
 
 test('checks stock for the entered batch size and requires a deliberate override to create it', async () => {

@@ -224,6 +224,9 @@ const migrations = [
       DELETE FROM prepped_meals WHERE id = NEW.id;
     END;
   `,
+  `
+    ALTER TABLE recipe_ingredients ADD COLUMN required INTEGER NOT NULL DEFAULT 1 CHECK (required IN (0, 1));
+  `,
 ];
 
 export async function migrateDatabase(database: SQLiteDatabase) {

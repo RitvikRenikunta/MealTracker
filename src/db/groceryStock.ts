@@ -6,19 +6,20 @@ import { readGroceryItems } from './groceryItems';
 import { runDatabaseOperation } from './operations';
 
 export async function readStockIngredients(database: SQLiteDatabase, recipeId?: string) {
-  const rows = await database.getAllAsync<Omit<StockIngredient, 'foodSource'> & {
+  const rows = await database.getAllAsync<Omit<StockIngredient, 'foodSource' | 'required'> & {
     recipe_id: string;
+    required: 0 | 1;
     snapshot_json: string | null;
   }>(`
-    SELECT i.recipe_id, i.name, i.quantity, i.unit, i.brand, i.preparation, source.snapshot_json
+    SELECT i.recipe_id, i.name, i.quantity, i.unit, i.brand, i.preparation, i.required, source.snapshot_json
     FROM recipe_ingredients AS i
     LEFT JOIN recipe_ingredient_food_sources AS source ON source.ingredient_id = i.id
     ${recipeId === undefined ? '' : 'WHERE i.recipe_id = ?'}
     ORDER BY i.recipe_id, i.position
   `, ...(recipeId === undefined ? [] : [recipeId]));
   const ingredients = new Map<string, StockIngredient[]>();
-  for (const { recipe_id, snapshot_json, ...row } of rows) {
-    const ingredient = { ...row, foodSource: snapshot_json ? readFoodSource(snapshot_json) : null };
+  for (const { recipe_id, snapshot_json, required, ...row } of rows) {
+    const ingredient = { ...row, required: required === 1, foodSource: snapshot_json ? readFoodSource(snapshot_json) : null };
     const recipeIngredients = ingredients.get(recipe_id);
     if (recipeIngredients) recipeIngredients.push(ingredient);
     else ingredients.set(recipe_id, [ingredient]);
