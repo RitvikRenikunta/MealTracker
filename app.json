@@ -4,12 +4,11 @@
     "slug": "MealTracker",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/mealtracker-icon.png",
     "scheme": "mealtracker",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "com.ritvi.mealtracker",
-      "icon": "./assets/expo.icon"
+      "bundleIdentifier": "com.ritvi.mealtracker"
     },
     "android": {
       "adaptiveIcon": {
