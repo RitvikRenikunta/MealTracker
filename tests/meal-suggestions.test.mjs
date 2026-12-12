@@ -35,7 +35,37 @@ const { getSuggestionBudget, rankMealSuggestions } = await import('../src/meals/
 const { parseQuantity } = await import('../src/nutrition.ts');
 const { newIngredient, toRecipeDraft, validateRecipeDraft } = await import('../src/recipes/recipeDraft.ts');
 const { resolveFood } = await import('../src/usda/conversion.ts');
+const { searchFoods, fetchFood } = await import('../src/usda/catalog.ts');
 hook.deregister();
+
+test('searches and reads both bundled USDA datasets through SQLite', async () => {
+  const native = new DatabaseSync(new URL('../assets/usda-foundation-2026-10-legacy-2018-04.db', import.meta.url), { readOnly: true });
+  try {
+    const database = useSQLite(native);
+    const counts = await database.getAllAsync('SELECT data_type, count(*) AS count FROM foods GROUP BY data_type ORDER BY data_type');
+    assert.deepEqual(counts.map(row => [row.data_type, row.count]), [['Foundation', 424], ['SR Legacy', 7793]]);
+    const first = await searchFoods(database, 'rice', 1);
+    assert.equal(first.nextPage, 2);
+    const second = await searchFoods(database, 'rice', first.nextPage);
+    assert.ok(second.results.every(food => !first.results.some(previous => previous.fdcId === food.fdcId)));
+    const cooked = await searchFoods(database, 'rice cooked', 1);
+    assert.ok(cooked.results.length > 0);
+    assert.ok(cooked.results.every(food => /rice/i.test(food.description) && /cooked/i.test(food.description)));
+    for (const dataType of ['Foundation', 'SR Legacy']) {
+      const { id } = await database.getFirstAsync(`SELECT id FROM foods WHERE data_type = ?
+        AND json_array_length(details_json, '$.portions') > 0
+        AND json_extract(details_json, '$.nutrients.kcal') IS NOT NULL
+        AND json_extract(details_json, '$.nutrients.protein_g') IS NOT NULL LIMIT 1`, dataType);
+      const food = await fetchFood(database, id);
+      assert.equal(food.dataType, dataType);
+      assert.ok(food.portions.length);
+      assert.equal(resolveFood(food, { quantity: '100', unit: 'g', preparation: '' }, null).values.protein_g, food.nutrients.protein_g);
+    }
+    await assert.rejects(fetchFood(database, -1), /unavailable/);
+  } finally {
+    native.close();
+  }
+});
 
 const goals = { effective_date: '2026-12-01', calorie_cap_kcal: 2000, adjusted_calorie_cap_kcal: 2000, protein_min_g: 130 };
 const total = (kcal, protein, complete = true) => ({

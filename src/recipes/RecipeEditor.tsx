@@ -169,7 +169,7 @@ function IngredientEditor({ ingredient, position, saving, errors, update, remove
       <Action label={source ? 'Replace USDA match' : 'Look up ingredient'} tone="secondary"
         disabled={saving} onPress={() => setLookupOpen(true)} />
       {lookupOpen && (
-        <FoodLookup name={ingredient.name} initialBrand={ingredient.brand} measurement={ingredient} onClose={() => setLookupOpen(false)}
+        <FoodLookup name={ingredient.name} measurement={ingredient} onClose={() => setLookupOpen(false)}
           onApply={foodSource => {
             update(previous => ({ ...previous, name: previous.name.trim() ? previous.name : foodSource.food.description, foodSource }));
             setLookupOpen(false);

@@ -1,6 +1,5 @@
 import { nutrients, type NutrientValues } from '../nutrition';
 
-export type FoodKind = 'all' | 'generic' | 'branded';
 export type BasisUnit = 'g' | 'mL';
 export type FoodIdentity = {
   fdcId: number;

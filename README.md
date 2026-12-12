@@ -25,6 +25,16 @@ In the output, you'll find options to open the app in a
 
 You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
 
+## Offline ingredient lookup
+
+The app ships with a separate SQLite catalog built from [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets/) Foundation Foods (October 2026) and SR Legacy (April 2018). Ingredient lookup uses the bundled catalog and needs no proxy or API key. Existing recipe nutrition is stored in the app database.
+
+To regenerate the catalog, extract the two USDA JSON archives and run the builder with Node.js 24. Use a new output filename and update the asset path and database name in `src/usda/FoodLookup.tsx` when changing catalog releases.
+
+```bash
+node scripts/build-usda-catalog.mjs FOUNDATION.json LEGACY.json NEW_OUTPUT.db
+```
+
 ## Get a fresh project
 
 When you're ready, run:

@@ -1,35 +1,57 @@
+import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Action, EntryScreen, Field, FormError, entryStyles } from '../components/EntryUI';
 import { editableNumber, formatNumber, missingRequiredIngredientNutrients, nutrients, parseQuantity, type NutrientValues } from '../nutrition';
-import { fetchFood, searchFoods } from './client';
+import { fetchFood, searchFoods } from './catalog';
 import { matchingPortions, measurementKey, resolveFood, type Conversion, type FoodSource } from './conversion';
-import type { FoodDetails, FoodIdentity, FoodKind } from './food';
+import type { FoodDetails, FoodIdentity } from './food';
 
 type Measurement = Parameters<typeof resolveFood>[1];
 type Result<T> = { key: string } & ({ data: T } | { error: string });
 
-const kinds: { value: FoodKind; label: string }[] = [
-  { value: 'all', label: 'All' }, { value: 'generic', label: 'Generic' }, { value: 'branded', label: 'Branded' },
-];
+const catalogAsset = { assetId: require('../../assets/usda-foundation-2026-10-legacy-2018-04.db') };
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Food lookup failed. Retry or enter nutrition manually.';
 }
 
-export function FoodLookup({ name, initialBrand, measurement, onClose, onApply, onManual }: {
+type LookupProps = {
   name: string;
-  initialBrand: string;
   measurement: Measurement;
   onClose: () => void;
   onApply: (source: FoodSource) => void;
   onManual: (values?: NutrientValues) => void;
-}) {
+};
+
+export function FoodLookup(props: LookupProps) {
+  const [catalogError, setCatalogError] = useState(false);
+  return (
+    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={props.onClose}>
+      <SafeAreaView style={entryStyles.screen} edges={['top', 'bottom']}>
+        <EntryScreen>
+          <Text accessibilityRole="header" style={entryStyles.heading}>Look up ingredient</Text>
+          <Action label="Close" tone="secondary" onPress={props.onClose} />
+          {catalogError ? (
+            <LookupError message="Couldn’t open the offline USDA catalog." retry={() => setCatalogError(false)} />
+          ) : (
+            <SQLiteProvider databaseName="usda-foundation-2026-10-legacy-2018-04.db" assetSource={catalogAsset}
+              onError={() => setCatalogError(true)}>
+              <CatalogLookup {...props} />
+            </SQLiteProvider>
+          )}
+          {catalogError && <Action label="Enter nutrition manually" tone="secondary" onPress={() => props.onManual()} />}
+        </EntryScreen>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+function CatalogLookup({ name, measurement, onApply, onManual }: LookupProps) {
+  const database = useSQLiteContext();
   const [query, setQuery] = useState(name.slice(0, 100));
-  const [brand, setBrand] = useState(initialBrand.slice(0, 100));
-  const [kind, setKind] = useState<FoodKind>('all');
   const [page, setPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -37,9 +59,7 @@ export function FoodLookup({ name, initialBrand, measurement, onClose, onApply, 
   const [search, setSearch] = useState<Result<Awaited<ReturnType<typeof searchFoods>>>>();
   const [detail, setDetail] = useState<Result<FoodDetails>>();
   const term = query.trim().replace(/\s+/g, ' ');
-  const brandTerm = brand.trim().replace(/\s+/g, ' ');
-  const searchKind = brandTerm ? 'branded' : kind;
-  const searchKey = JSON.stringify([term, searchKind, brandTerm, page, attempt]);
+  const searchKey = JSON.stringify([term, page, attempt]);
   const detailKey = JSON.stringify([selectedId, attempt]);
   const currentSearch = search?.key === searchKey ? search : null;
   const currentDetail = detail?.key === detailKey ? detail : null;
@@ -51,90 +71,70 @@ export function FoodLookup({ name, initialBrand, measurement, onClose, onApply, 
     if (term.length < 2 || selectedId !== null) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void searchFoods(term, searchKind, brandTerm, page, controller.signal).then(
+      void searchFoods(database, term, page).then(
         data => { if (!controller.signal.aborted) setSearch({ key: searchKey, data }); },
         error => { if (!controller.signal.aborted) setSearch({ key: searchKey, error: errorMessage(error) }); },
       );
-    }, 350);
+    }, 150);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [brandTerm, page, searchKey, searchKind, selectedId, term]);
+  }, [database, page, searchKey, selectedId, term]);
 
   useEffect(() => {
     if (selectedId === null) return;
     const controller = new AbortController();
-    void fetchFood(selectedId, controller.signal).then(
+    void fetchFood(database, selectedId).then(
       data => { if (!controller.signal.aborted) setDetail({ key: detailKey, data }); },
       error => { if (!controller.signal.aborted) setDetail({ key: detailKey, error: errorMessage(error) }); },
     );
     return () => controller.abort();
-  }, [detailKey, selectedId]);
+  }, [database, detailKey, selectedId]);
 
   const retry = () => setAttempt(value => value + 1);
 
   return (
-    <Modal animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaView style={entryStyles.screen} edges={['top', 'bottom']}>
-        <EntryScreen>
-          <Text accessibilityRole="header" style={entryStyles.heading}>Look up ingredient</Text>
-          <View style={entryStyles.row}>
-            <Action label="Close" tone="secondary" onPress={onClose} />
-            <Action label="Enter nutrition manually" tone="secondary" onPress={() => onManual(resolved?.values)} />
-          </View>
-          {selectedId === null ? (
-            <>
-              <Field label="Search USDA foods" value={query} maxLength={100} autoCorrect={false} returnKeyType="search"
-                onChangeText={value => { setQuery(value); setPage(1); }} />
-              <Field label="Brand (optional)" value={brand} maxLength={100} autoCorrect={false} returnKeyType="search"
-                onChangeText={value => { setBrand(value); setPage(1); }} />
-              <View style={entryStyles.row}>
-                {kinds.map(option => (
-                  <Action key={option.value} label={option.label} tone={searchKind === option.value ? 'primary' : 'secondary'}
-                    onPress={() => {
-                      setKind(option.value);
-                      if (option.value !== 'branded') setBrand('');
-                      setPage(1);
-                    }} />
-                ))}
-              </View>
-              {term.length < 2 ? <Text style={entryStyles.muted}>Enter at least two characters.</Text> :
-                !currentSearch ? <ActivityIndicator accessibilityLabel="Searching USDA foods" /> :
-                  'error' in currentSearch ? <LookupError message={currentSearch.error} retry={retry} /> : (
-                    <>
-                      {currentSearch.data.results.length === 0 && <Text style={entryStyles.muted}>No matching foods.</Text>}
-                      {currentSearch.data.results.map((item, index) => (
-                        <View key={`${item.fdcId}-${index}`} style={entryStyles.card}>
-                          <FoodTitle food={item} />
-                          <Action label="Select food" tone="secondary" onPress={() => {
-                            setConversion(null);
-                            setDetail(undefined);
-                            setSelectedId(item.fdcId);
-                          }} />
-                        </View>
-                      ))}
-                      <View style={entryStyles.row}>
-                        {page > 1 && <Action label="Previous page" tone="secondary" onPress={() => setPage(page - 1)} />}
-                        {currentSearch.data.nextPage !== null && <Action label="Next page" tone="secondary" onPress={() => setPage(page + 1)} />}
-                      </View>
-                    </>
-                  )}
-            </>
-          ) : (
-            <>
-              <Action label="Back to results" tone="secondary" onPress={() => setSelectedId(null)} />
-              {!currentDetail ? <ActivityIndicator accessibilityLabel="Loading USDA food" /> :
-                'error' in currentDetail ? <LookupError message={currentDetail.error} retry={retry} /> : (
-                  <>
-                    <FoodConversion food={currentDetail.data} measurement={measurement} conversion={conversion}
-                      onChoose={setConversion} />
-                    <Action label="Apply USDA nutrition" disabled={!usableNutrition}
-                      onPress={() => { if (usableNutrition) onApply(usableNutrition.source); }} />
-                  </>
-                )}
-            </>
-          )}
-        </EntryScreen>
-      </SafeAreaView>
-    </Modal>
+    <>
+      <Action label="Enter nutrition manually" tone="secondary" onPress={() => onManual(resolved?.values)} />
+      {selectedId === null ? (
+        <>
+          <Field label="Search offline USDA foods" value={query} maxLength={100} autoCorrect={false} returnKeyType="search"
+            onChangeText={value => { setQuery(value); setPage(1); }} />
+          {term.length < 2 ? <Text style={entryStyles.muted}>Enter at least two characters.</Text> :
+            !currentSearch ? <ActivityIndicator accessibilityLabel="Searching USDA foods" /> :
+              'error' in currentSearch ? <LookupError message={currentSearch.error} retry={retry} /> : (
+                <>
+                  {currentSearch.data.results.length === 0 && <Text style={entryStyles.muted}>No matching foods.</Text>}
+                  {currentSearch.data.results.map(item => (
+                    <View key={item.fdcId} style={entryStyles.card}>
+                      <FoodTitle food={item} />
+                      <Action label="Select food" tone="secondary" onPress={() => {
+                        setConversion(null);
+                        setDetail(undefined);
+                        setSelectedId(item.fdcId);
+                      }} />
+                    </View>
+                  ))}
+                  <View style={entryStyles.row}>
+                    {page > 1 && <Action label="Previous page" tone="secondary" onPress={() => setPage(page - 1)} />}
+                    {currentSearch.data.nextPage !== null && <Action label="Next page" tone="secondary" onPress={() => setPage(page + 1)} />}
+                  </View>
+                </>
+              )}
+        </>
+      ) : (
+        <>
+          <Action label="Back to results" tone="secondary" onPress={() => setSelectedId(null)} />
+          {!currentDetail ? <ActivityIndicator accessibilityLabel="Loading USDA food" /> :
+            'error' in currentDetail ? <LookupError message={currentDetail.error} retry={retry} /> : (
+              <>
+                <FoodConversion food={currentDetail.data} measurement={measurement} conversion={conversion}
+                  onChoose={setConversion} />
+                <Action label="Apply USDA nutrition" disabled={!usableNutrition}
+                  onPress={() => { if (usableNutrition) onApply(usableNutrition.source); }} />
+              </>
+            )}
+        </>
+      )}
+    </>
   );
 }
 
