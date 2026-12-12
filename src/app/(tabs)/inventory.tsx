@@ -54,7 +54,7 @@ export default function Inventory() {
               <View style={styles.sectionLabels}>
                 <Text accessibilityRole="header" style={entryStyles.heading}>{section.title}</Text>
                 {section.result.status === 'ready' && (
-                  <Text style={entryStyles.muted}>{section.data.filter(item => onHand(item) > 0).length} in stock</Text>
+                  <Text style={entryStyles.muted}>{section.data.length} in stock</Text>
                 )}
               </View>
             </View>
@@ -88,15 +88,12 @@ function StockCard({ item, section }: { item: StockEntry; section: string }) {
   return (
     <EntryCardLink href={{ pathname: '/inventory/[section]', params: { section, id: item.id } }} hint="Edit stock">
       <View style={styles.itemRow}>
-        <View style={[styles.itemIcon, quantity === 0 && styles.emptyIcon]}>
-          <AppIcon name={section === 'groceries' ? 'groceries' : 'meal'}
-            color={quantity === 0 ? '#8d2722' : '#205542'} size={18} />
+        <View style={styles.itemIcon}>
+          <AppIcon name={section === 'groceries' ? 'groceries' : 'meal'} color="#205542" size={18} />
         </View>
         <View style={styles.sectionLabels}>
           <Text style={styles.itemName}>{item.name}</Text>
-          <Text style={quantity === 0 ? entryStyles.error : entryStyles.muted}>
-            {quantity === 0 ? 'Out of stock · ' : ''}{editableNumber(quantity)} {unit}
-          </Text>
+          <Text style={entryStyles.muted}>{editableNumber(quantity)} {unit}</Text>
           {!!details && <Text style={entryStyles.muted}>{details}</Text>}
         </View>
       </View>
@@ -115,7 +112,6 @@ const styles = StyleSheet.create({
   sectionLabels: { flex: 1, gap: 3 },
   itemRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   itemIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#edf3eb' },
-  emptyIcon: { backgroundColor: '#fae8e4' },
   itemName: { color: '#152c25', fontSize: 17, fontWeight: '700' },
   sectionFooter: { marginBottom: 24 },
   separator: { height: 10 },

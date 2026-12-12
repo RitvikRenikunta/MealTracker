@@ -198,7 +198,7 @@ test('upgrades version 7 without replacing meal times already entered', async ()
 
     database.execAsync = execAsync;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 9);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 10);
     assert.deepEqual(await getMeal(database, recipeMeal), enteredMeal);
     assert.deepEqual(await getMeal(database, ateOut), { ...untimedMeal, time: '13:45' });
   } finally {
@@ -276,7 +276,7 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
 
     failVersionUpdate = false;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 9);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 10);
     assert.equal((await getRecipe(database, recipeId)).name, 'Chili');
     assert.equal((await getMeal(database, logId)).snapshot.name, 'Chili');
     assert.match((await getMeal(database, logId)).time, /^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -335,7 +335,7 @@ test('backfills legacy workouts from their local log time without changing the w
 
     database.execAsync = execAsync;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 9);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 10);
     assert.deepEqual({ ...await getWorkout(database, 'legacy') }, { ...legacy, local_time: '17:45' });
     await assert.rejects(database.runAsync('UPDATE workouts SET local_time = NULL WHERE id = ?', 'legacy'), /NOT NULL/);
     await assert.rejects(database.runAsync("UPDATE workouts SET local_time = '24:00' WHERE id = ?", 'legacy'), /CHECK/);
@@ -445,7 +445,35 @@ test('uses the date-adjusted calorie limit for progress, suggestions, and meal l
   }
 });
 
-test('validates inventory edits and lists stock first with deterministic order', async () => {
+test('removes existing zero-stock entries on upgrade and preserves positive stock', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    const execAsync = database.execAsync;
+    database.execAsync = async (sql) => {
+      if (sql === 'PRAGMA user_version = 10;') throw new Error('Stopped at version 9');
+      await execAsync(sql);
+    };
+    await assert.rejects(migrateDatabase(database), /Stopped at version 9/);
+    const emptyGrocery = await saveGroceryItem(database, { name: 'Eggs', quantity: 1, unit: 'each' });
+    const emptyMeal = await savePreppedMeal(database, { name: 'Soup', servings_on_hand: 1 });
+    const stockedGrocery = await saveGroceryItem(database, { name: 'Rice', quantity: 0.5, unit: 'cup' });
+    const stockedMeal = await savePreppedMeal(database, { name: 'Chili', servings_on_hand: 0.5 });
+    await database.runAsync('UPDATE grocery_items SET quantity = 0 WHERE id = ?', emptyGrocery);
+    await database.runAsync('UPDATE prepped_meals SET servings_on_hand = 0 WHERE id = ?', emptyMeal);
+
+    database.execAsync = execAsync;
+    await migrateDatabase(database);
+    assert.equal(await getGroceryItem(database, emptyGrocery), null);
+    assert.equal(await getPreppedMeal(database, emptyMeal), null);
+    assert.deepEqual((await listGroceryItems(database)).map(item => item.id), [stockedGrocery]);
+    assert.deepEqual((await listPreppedMeals(database)).map(meal => meal.id), [stockedMeal]);
+  } finally {
+    native.close();
+  }
+});
+
+test('validates inventory edits, deletes depleted entries, and lists stock in deterministic order', async () => {
   const native = new DatabaseSync(':memory:');
   try {
     let queries = 0;
@@ -463,35 +491,38 @@ test('validates inventory edits and lists stock first with deterministic order',
     await assert.rejects(saveGroceryItem(database, { ...eggs, unit: '\t' }), /unit is required/);
     await assert.rejects(savePreppedMeal(database, { ...soup, name: ' ' }), /name is required/);
     await assert.rejects(savePreppedMeal(database, { ...soup, recipe_id: 'missing' }, soupId), /FOREIGN KEY/);
-    const originalEggs = await getGroceryItem(database, eggsId);
-    assert.equal(originalEggs.quantity, 6);
+    const eggsRow = await getGroceryItem(database, eggsId);
+    assert.deepEqual({ ...eggsRow }, {
+      id: eggsId, name: 'eggs', quantity: 6, unit: 'each', brand: null, preparation: 'raw',
+      created_at: eggsRow.created_at, updated_at: new Date(eggsRow.updated_at).toISOString(),
+    });
     assert.equal((await getPreppedMeal(database, soupId)).servings_on_hand, 0.5);
 
     await saveGroceryItem(database, { ...eggs, quantity: 0 }, eggsId);
-    const eggsRow = await getGroceryItem(database, eggsId);
-    assert.deepEqual({ ...eggsRow }, {
-      id: eggsId, name: 'eggs', quantity: 0, unit: 'each', brand: null, preparation: 'raw',
-      created_at: originalEggs.created_at, updated_at: new Date(eggsRow.updated_at).toISOString(),
-    });
+    await savePreppedMeal(database, { ...soup, servings_on_hand: 0 }, soupId);
+    assert.equal(await getGroceryItem(database, eggsId), null);
+    assert.equal(await getPreppedMeal(database, soupId), null);
+    await assert.rejects(saveGroceryItem(database, { ...eggs, quantity: 0 }), /greater than zero/);
+    await assert.rejects(savePreppedMeal(database, { ...soup, servings_on_hand: 0 }), /greater than zero/);
     const flour = { name: 'Flour', quantity: 1.5, unit: 'cups' };
     const flourIds = await Promise.all([
       saveGroceryItem(database, flour),
       saveGroceryItem(database, { ...flour, name: 'flour' }),
     ]);
     await saveGroceryItem(database, { name: 'Zucchini', quantity: 1, unit: 'each' });
-    await savePreppedMeal(database, { name: 'Chili', servings_on_hand: 0 });
+    const chiliId = await savePreppedMeal(database, { name: 'Chili', servings_on_hand: 1 });
     const before = queries;
     const items = await listGroceryItems(database);
     const meals = await listPreppedMeals(database);
     assert.equal(queries - before, 2);
     assert.deepEqual(items.slice(0, 2).map(item => item.id), flourIds.sort());
-    assert.deepEqual(items.slice(2).map(item => item.name), ['Zucchini', 'eggs']);
-    assert.deepEqual(meals.map(meal => meal.name), ['Soup', 'Chili']);
+    assert.deepEqual(items.slice(2).map(item => item.name), ['Zucchini']);
+    assert.deepEqual(meals.map(meal => meal.name), ['Chili']);
 
-    await deleteGroceryItem(database, eggsId);
-    await deletePreppedMeal(database, soupId);
-    assert.equal(await getGroceryItem(database, eggsId), null);
-    assert.equal(await getPreppedMeal(database, soupId), null);
+    await deleteGroceryItem(database, flourIds[0]);
+    await deletePreppedMeal(database, chiliId);
+    assert.equal(await getGroceryItem(database, flourIds[0]), null);
+    assert.equal(await getPreppedMeal(database, chiliId), null);
     await assert.rejects(saveGroceryItem(database, eggs, eggsId), /no longer exists/);
     await assert.rejects(savePreppedMeal(database, soup, soupId), /no longer exists/);
   } finally {
@@ -668,7 +699,7 @@ test('deducts the confirmed portions from the oldest linked stock, including gra
     const fromStock = { consumePreppedStock: true };
     const logId = await logMeal(database, id, day, { amount: 0.75, unit: 'serving' }, fromStock);
     assert.deepEqual((await getMeal(database, logId)).portion, { amount: 0.75, unit: 'serving' });
-    assert.equal((await getPreppedMeal(database, oldStock)).servings_on_hand, 0);
+    assert.equal(await getPreppedMeal(database, oldStock), null);
     assert.equal((await getPreppedMeal(database, newStock)).servings_on_hand, 1.25);
 
     await logMeal(database, id, day, { amount: 75, unit: 'g' }, fromStock);
@@ -690,12 +721,12 @@ test('rolls back stock on a failed log and rechecks availability for competing l
     const recipeId = await saveRecipe(database, recipeInput('Chili', 300, 30));
     const stockId = await savePreppedMeal(database, { name: 'Chili', recipe_id: recipeId, servings_on_hand: 1 });
     const day = goals.effective_date;
-    const log = () => logMeal(database, recipeId, day, { amount: 0.75, unit: 'serving' }, { consumePreppedStock: true });
+    const log = (amount = 0.75) => logMeal(database, recipeId, day, { amount, unit: 'serving' }, { consumePreppedStock: true });
     await database.execAsync(`
       CREATE TRIGGER reject_meal BEFORE INSERT ON meal_logs
       BEGIN SELECT RAISE(ABORT, 'Meal write failed'); END;
     `);
-    await assert.rejects(log, /Meal write failed/);
+    await assert.rejects(() => log(1), /Meal write failed/);
     assert.equal((await getPreppedMeal(database, stockId)).servings_on_hand, 1);
     assert.deepEqual(await listMealsForDay(database, day), []);
     await database.execAsync('DROP TRIGGER reject_meal');

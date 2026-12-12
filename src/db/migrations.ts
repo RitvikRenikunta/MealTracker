@@ -206,6 +206,24 @@ const migrations = [
     CREATE INDEX workouts_local_date_created_at ON workouts (local_date DESC, created_at DESC, id DESC);
     CREATE INDEX workouts_local_date_local_time ON workouts (local_date, local_time ASC, created_at DESC, id DESC);
   `,
+  `
+    DELETE FROM grocery_items WHERE quantity = 0;
+    DELETE FROM prepped_meals WHERE servings_on_hand = 0;
+
+    CREATE TRIGGER remove_depleted_grocery
+    AFTER UPDATE OF quantity ON grocery_items
+    WHEN NEW.quantity = 0
+    BEGIN
+      DELETE FROM grocery_items WHERE id = NEW.id;
+    END;
+
+    CREATE TRIGGER remove_depleted_prepped_meal
+    AFTER UPDATE OF servings_on_hand ON prepped_meals
+    WHEN NEW.servings_on_hand = 0
+    BEGIN
+      DELETE FROM prepped_meals WHERE id = NEW.id;
+    END;
+  `,
 ];
 
 export async function migrateDatabase(database: SQLiteDatabase) {

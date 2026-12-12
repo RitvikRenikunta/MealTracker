@@ -63,7 +63,7 @@ const selectPreppedMeals = `
 export function listPreppedMeals(database: SQLiteDatabase) {
   return runDatabaseOperation(database, () => database.getAllAsync<PreppedMeal>(
     `${selectPreppedMeals}
-     ORDER BY (prepped_meals.servings_on_hand > 0) DESC, prepped_meals.name COLLATE NOCASE, prepped_meals.id`,
+     ORDER BY prepped_meals.name COLLATE NOCASE, prepped_meals.id`,
   ));
 }
 
@@ -80,6 +80,7 @@ export function savePreppedMeal(database: SQLiteDatabase, meal: PreppedMealInput
     if (!Number.isFinite(meal.servings_on_hand) || meal.servings_on_hand < 0) {
       throw new Error('Servings on hand must be a finite number zero or greater.');
     }
+    if (id === undefined && meal.servings_on_hand === 0) throw new Error('New servings on hand must be greater than zero.');
 
     const now = new Date().toISOString();
     const values = [name, meal.servings_on_hand, meal.recipe_id ?? null] as const;

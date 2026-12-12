@@ -23,7 +23,7 @@ export function listGroceryItems(database: SQLiteDatabase) {
 export function readGroceryItems(database: SQLiteDatabase) {
   return database.getAllAsync<GroceryItem>(
     `SELECT * FROM grocery_items
-     ORDER BY (quantity > 0) DESC, name COLLATE NOCASE, id`,
+     ORDER BY name COLLATE NOCASE, id`,
   );
 }
 
@@ -42,6 +42,7 @@ export function saveGroceryItem(database: SQLiteDatabase, item: GroceryItemInput
     if (!Number.isFinite(item.quantity) || item.quantity < 0) {
       throw new Error('Grocery quantity must be a finite number zero or greater.');
     }
+    if (id === undefined && item.quantity === 0) throw new Error('New grocery quantity must be greater than zero.');
 
     const now = new Date().toISOString();
     const values = [name, item.quantity, unit, item.brand?.trim() || null, item.preparation?.trim() || null];

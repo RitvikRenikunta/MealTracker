@@ -47,9 +47,9 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
     return () => { focused.current = false; };
   }, []));
 
-  const amount = parseQuantity(amountText, { allowZero: !sourceRecipe });
-  const amountError = sourceRecipe
-    ? 'Enter a serving amount greater than zero.'
+  const amount = parseQuantity(amountText, { allowZero: id !== undefined });
+  const amountError = id === undefined
+    ? 'Enter a number or fraction greater than zero.'
     : 'Enter a number or fraction of zero or more.';
   const validName = !!name.trim();
   const validUnit = !grocery || !!unit.trim();
@@ -129,8 +129,9 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
         <Field label={grocery ? 'Ingredient name' : 'Dish name'} value={name} onChangeText={setName}
           editable={editable} error={attempted && !validName ? 'Enter a name.' : undefined} />
         <Field label={grocery ? 'Quantity on hand' : 'Servings on hand'} value={amountText}
-          onChangeText={setAmountText} editable={editable} placeholder={sourceRecipe ? 'e.g. 1.5 or 1/2' : 'e.g. 0, 1.5 or 1/2'}
+          onChangeText={setAmountText} editable={editable} placeholder="e.g. 1.5 or 1/2"
           inputMode="text" error={attempted && amount === null ? amountError : undefined} />
+        {id && <Text style={entryStyles.muted}>Saving zero removes this entry from Inventory.</Text>}
         {sourceRecipe && <Text style={entryStyles.muted}>Linked recipe · {sourceRecipe.name}</Text>}
         {grocery && (
           <>
