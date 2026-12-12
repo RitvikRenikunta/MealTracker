@@ -6,12 +6,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppIcon } from '../../components/AppIcon';
 import { entryStyles } from '../../components/EntryUI';
+import { inventorySections } from '../../inventory/sections';
 
 const sections = [
   { screen: 'index', label: 'Today', icon: 'today' },
   { screen: 'history', label: 'History', icon: 'history' },
   { screen: 'recipes', label: 'Recipes', icon: 'recipes' },
   { screen: 'inventory', label: 'Inventory', icon: 'inventory' },
+  ...Object.values(inventorySections).map(({ href, menuLabel, icon }) => ({
+    screen: href.slice(1), label: menuLabel, icon,
+  })),
   { screen: 'workouts', label: 'Workouts', icon: 'workouts' },
 ] as const;
 
@@ -38,6 +42,7 @@ export default function NavigationLayout() {
         <Drawer.Screen key={screen} name={screen} options={{
           title: label,
           drawerIcon: ({ color, size }) => <AppIcon name={icon} color={color} size={size} />,
+          drawerItemStyle: screen.startsWith('inventory/') ? styles.inventorySubItem : undefined,
         }} />
       ))}
     </Drawer>
@@ -93,5 +98,6 @@ const styles = StyleSheet.create({
     paddingLeft: 12, marginBottom: 8, gap: 8 },
   closeButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   destinationLabel: { fontSize: 16, fontWeight: '600' },
+  inventorySubItem: { marginStart: 36 },
   pressed: { opacity: 0.65 },
 });

@@ -10,6 +10,7 @@ import { createPreppedMealFromRecipe, deletePreppedMeal, RecipeStockWarning, sav
 import { listRecipes, type RecipeSummary } from '../db/recipes';
 import { useStorageQuery } from '../db/useStorageQuery';
 import { editableNumber, parseQuantity } from '../nutrition';
+import { inventorySections } from './sections';
 
 export type InventoryEntry =
   | { section: 'groceries'; item: GroceryItem | null }
@@ -110,9 +111,9 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
 
   function close() {
     if (!focused.current) return;
-    if (sourceRecipe) router.dismissTo('/inventory');
+    if (sourceRecipe) router.dismissTo(inventorySections.prepped.href);
     else if (router.canGoBack()) router.back();
-    else router.replace('/inventory');
+    else router.replace(inventorySections[entry.section].href);
   }
 
   function confirmRemoval() {
