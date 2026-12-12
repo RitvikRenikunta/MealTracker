@@ -1,0 +1,48 @@
+workflows:
+  altstore-ios:
+    name: MealTracker iOS for AltStore
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      node: v24.22.1
+      xcode: latest
+
+    scripts:
+      - name: Install dependencies and generate iOS project
+        script: |
+          set -euo pipefail
+          npm ci
+          CI=1 npx expo prebuild --platform ios
+
+      - name: Build unsigned iPhone app
+        script: |
+          set -euo pipefail
+          workspaces=(ios/*.xcworkspace)
+          test "${#workspaces[@]}" -eq 1
+          test -d "${workspaces[0]}"
+          workspace="${workspaces[0]}"
+          scheme="$(basename "$workspace" .xcworkspace)"
+
+          xcodebuild build \
+            -workspace "$workspace" \
+            -scheme "$scheme" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$CM_BUILD_DIR/build/ios" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package IPA
+        script: |
+          set -euo pipefail
+          apps=(build/ios/Build/Products/Release-iphoneos/*.app)
+          test "${#apps[@]}" -eq 1
+          test -d "${apps[0]}"
+          app="${apps[0]}"
+          mkdir -p build/altstore/Payload
+          ditto "$app" "build/altstore/Payload/$(basename "$app")"
+          cd build/altstore
+          ditto -c -k --keepParent Payload MealTracker.ipa
+
+    artifacts:
+      - build/altstore/MealTracker.ipa

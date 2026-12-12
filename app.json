@@ -8,6 +8,7 @@
     "scheme": "mealtracker",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "com.ritvi.mealtracker",
       "icon": "./assets/expo.icon"
     },
     "android": {
