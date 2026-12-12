@@ -67,8 +67,8 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
       if (grocery) {
         await saveGroceryItem(database, { name, quantity: amount, unit, brand, preparation }, id);
       } else if (sourceRecipe) {
-        await createPreppedMealFromRecipe(database, sourceRecipe.id, name, amount, allowStockShortage);
-        mealSavedFeedback();
+        const { hasOptionalShortage } = await createPreppedMealFromRecipe(database, sourceRecipe.id, name, amount, allowStockShortage);
+        mealSavedFeedback(hasOptionalShortage);
       } else {
         await savePreppedMeal(database, { name, servings_on_hand: amount, recipe_id: recipe?.id }, id);
       }
@@ -78,9 +78,9 @@ export function InventoryEditor({ entry }: { entry: InventoryEntry }) {
         if (focused.current) {
           const details = error.issues.slice(0, 4).join('\n');
           const more = error.issues.length > 4 ? '\nSee the recipe for other ingredients to check.' : '';
-          confirmMealWarning('Check ingredients', details + more, 'Create anyway', () => {
+          confirmMealWarning('Check required ingredients', details + more, 'Create anyway', () => {
             if (focused.current) void save(true);
-          });
+          }, 'error');
         }
       } else {
         setError('Couldn’t save stock. Your changes are still in the form. Try saving again.');

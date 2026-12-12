@@ -795,7 +795,8 @@ test('saves optional ingredients from the recipe editor and allows cooking witho
     const inputs = await loadSuggestionInputs(database);
     const check = createStockChecker(inputs.ingredients, inputs.groceries, inputs.preppedMeals);
     assert.deepEqual(check(edited), { status: 'cook' });
-    const prepped = await createPreppedMealFromRecipe(database, id, edited.name, 1);
+    const { id: prepped, hasOptionalShortage } = await createPreppedMealFromRecipe(database, id, edited.name, 1);
+    assert.equal(hasOptionalShortage, true);
     assert.equal((await getPreppedMeal(database, prepped)).servings_on_hand, 1);
   } finally {
     native.close();
@@ -816,9 +817,10 @@ test('checks stock for the entered batch size and requires a deliberate override
       return true;
     });
     assert.deepEqual(await listPreppedMeals(database), []);
-    const half = await createPreppedMealFromRecipe(database, recipeId, 'Half batch', 2);
+    const { id: half, hasOptionalShortage } = await createPreppedMealFromRecipe(database, recipeId, 'Half batch', 2);
+    assert.equal(hasOptionalShortage, false);
     assert.equal((await getPreppedMeal(database, half)).servings_on_hand, 2);
-    const override = await createPreppedMealFromRecipe(database, recipeId, 'Cake', 4, true);
+    const { id: override } = await createPreppedMealFromRecipe(database, recipeId, 'Cake', 4, true);
     assert.equal((await getPreppedMeal(database, override)).recipe_id, recipeId);
     assert.equal((await getPreppedMeal(database, override)).servings_on_hand, 4);
   } finally {

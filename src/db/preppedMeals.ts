@@ -45,13 +45,16 @@ export function createPreppedMealFromRecipe(
     if (!dishName || !Number.isFinite(servings) || servings <= 0) throw new Error('A name and positive servings are required.');
     const recipe = await database.getFirstAsync<{ servings: number }>('SELECT servings FROM recipes WHERE id = ?', recipeId);
     if (!recipe) throw new Error('Recipe no longer exists.');
+    let hasOptionalShortage = false;
     if (!allowStockShortage) {
       const ingredients = await readStockIngredients(database, recipeId);
       const groceries = await readGroceryItems(database);
       const stock = createGroceryChecker(groceries)(ingredients.get(recipeId) ?? [], servings / recipe.servings);
       if ('issues' in stock) throw new RecipeStockWarning(stock.issues.map(issue => issue.message));
+      hasOptionalShortage = Boolean(stock.optionalIssues?.length);
     }
-    return insertPreppedMeal(database, dishName, servings, recipeId, new Date().toISOString());
+    const id = await insertPreppedMeal(database, dishName, servings, recipeId, new Date().toISOString());
+    return { id, hasOptionalShortage };
   });
 }
 
