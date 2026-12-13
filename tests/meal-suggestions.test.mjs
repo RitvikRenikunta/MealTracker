@@ -873,19 +873,53 @@ test('checks stock for the entered batch size and requires a deliberate override
     await migrateDatabase(database);
     const recipe = { ...recipeInput('Cake', 250, 10), servings: 4 };
     const recipeId = await saveRecipe(database, recipe);
-    await saveGroceryItem(database, stock('Ingredient', 50, 'g'));
+    const stockId = await saveGroceryItem(database, stock('Ingredient', 50, 'g'));
     await assert.rejects(createPreppedMealFromRecipe(database, recipeId, 'Cake', 4), error => {
       assert.ok(error instanceof RecipeStockWarning);
       assert.deepEqual(error.issues, ['50 g of Ingredient short']);
       return true;
     });
     assert.deepEqual(await listPreppedMeals(database), []);
+    assert.equal((await getGroceryItem(database, stockId)).quantity, 50);
     const { id: half, hasOptionalShortage } = await createPreppedMealFromRecipe(database, recipeId, 'Half batch', 2);
     assert.equal(hasOptionalShortage, false);
     assert.equal((await getPreppedMeal(database, half)).servings_on_hand, 2);
+    assert.equal(await getGroceryItem(database, stockId), null);
+    const partialStockId = await saveGroceryItem(database, stock('Ingredient', 25, 'g'));
+    const incompatibleId = await saveGroceryItem(database, stock('Ingredient', 2, 'cans'));
     const { id: override } = await createPreppedMealFromRecipe(database, recipeId, 'Cake', 4, true);
     assert.equal((await getPreppedMeal(database, override)).recipe_id, recipeId);
     assert.equal((await getPreppedMeal(database, override)).servings_on_hand, 4);
+    assert.equal(await getGroceryItem(database, partialStockId), null);
+    assert.equal((await getGroceryItem(database, incompatibleId)).quantity, 2);
+  } finally {
+    native.close();
+  }
+});
+
+test('deducts a recipe’s onion and rolls back grocery deductions if meal creation fails', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const recipeId = await saveRecipe(database, {
+      ...recipeInput('Onion soup', 200, 6),
+      ingredients: [{ ...ingredient(40, 1), name: 'Onion', quantity_text: '1', quantity: 1, unit: 'each' }],
+    });
+    const onionId = await saveGroceryItem(database, stock('Onion', 3, 'pieces'));
+    const create = () => createPreppedMealFromRecipe(database, recipeId, 'Onion soup', 1);
+    await database.execAsync(`
+      CREATE TRIGGER reject_prepped_meal BEFORE INSERT ON prepped_meals
+      BEGIN SELECT RAISE(ABORT, 'Prepped meal write failed'); END;
+    `);
+    await assert.rejects(create, /Prepped meal write failed/);
+    assert.equal((await getGroceryItem(database, onionId)).quantity, 3);
+    assert.deepEqual(await listPreppedMeals(database), []);
+
+    await database.execAsync('DROP TRIGGER reject_prepped_meal');
+    const { id } = await create();
+    assert.equal((await getGroceryItem(database, onionId)).quantity, 2);
+    assert.equal((await getPreppedMeal(database, id)).recipe_id, recipeId);
   } finally {
     native.close();
   }

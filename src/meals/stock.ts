@@ -19,8 +19,8 @@ export type GroceryAvailability = (
 ) & { optionalIssues?: IngredientIssue[] };
 
 type Identity = { name: string; brand: string; preparation: string };
-type Supply = {
-  item: StockItem;
+type Supply<T extends StockItem = StockItem> = {
+  item: T;
   identity: Identity;
   remaining: number;
   allocated: Map<Requirement, { quantity: number; factor: number }>;
@@ -214,7 +214,12 @@ function describeIssue(requirement: Requirement, missing: number) {
 }
 
 export function createGroceryChecker(groceries: readonly StockItem[]) {
-  const groceriesByName = new Map<string, { item: StockItem; identity: Identity }[]>();
+  const plan = createGroceryPlanner(groceries);
+  return (ingredients: readonly StockIngredient[], batchFraction = 1) => plan(ingredients, batchFraction).availability;
+}
+
+export function createGroceryPlanner<T extends StockItem>(groceries: readonly T[]) {
+  const groceriesByName = new Map<string, { item: T; identity: Identity }[]>();
   for (const item of groceries) {
     if (!(item.quantity > 0)) continue;
     const key = identity(item);
@@ -223,12 +228,18 @@ export function createGroceryChecker(groceries: readonly StockItem[]) {
     groceriesByName.set(key.name, entries);
   }
 
-  return (ingredients: readonly StockIngredient[], batchFraction = 1): GroceryAvailability => {
+  return (ingredients: readonly StockIngredient[], batchFraction = 1): {
+    availability: GroceryAvailability;
+    balances: { item: T; remaining: number }[];
+  } => {
     const requirements = groupRequirements(ingredients, batchFraction);
     if (!requirements.length || requirements.some(({ amount }) => !Number.isFinite(amount) || amount <= 0)) {
-      return { status: 'check', issues: [{ message: 'Check ingredient measurements for this recipe.', ingredientIndexes: [] }] };
+      return {
+        availability: { status: 'check', issues: [{ message: 'Check ingredient measurements for this recipe.', ingredientIndexes: [] }] },
+        balances: [],
+      };
     }
-    const suppliesByName = new Map<string, Supply[]>();
+    const suppliesByName = new Map<string, Supply<T>[]>();
     for (const requirement of requirements) {
       const { name } = requirement.identity;
       let supplies = suppliesByName.get(name);
@@ -262,7 +273,12 @@ export function createGroceryChecker(groceries: readonly StockItem[]) {
       ? { status: needsCheck ? 'check' : 'shortage', issues }
       : { status: 'cook' };
     if (optionalIssues.length) availability.optionalIssues = optionalIssues;
-    return availability;
+    const balances = [...suppliesByName.values()].flat().flatMap(({ item, remaining }) => {
+      if (remaining === item.quantity) return [];
+      const depleted = compareNutritionAmounts(item.quantity - remaining, item.quantity) === 0;
+      return [{ item, remaining: depleted ? 0 : remaining }];
+    });
+    return { availability, balances };
   };
 }
 

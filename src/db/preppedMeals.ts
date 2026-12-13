@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { createGroceryChecker } from '../meals/stock';
+import { createGroceryPlanner } from '../meals/stock';
 import { readGroceryItems } from './groceryItems';
 import { readStockIngredients } from './groceryStock';
 import { runDatabaseOperation } from './operations';
@@ -43,17 +43,25 @@ export function createPreppedMealFromRecipe(
   return runDatabaseOperation(database, async () => {
     const dishName = name.trim();
     if (!dishName || !Number.isFinite(servings) || servings <= 0) throw new Error('A name and positive servings are required.');
-    const recipe = await database.getFirstAsync<{ servings: number }>('SELECT servings FROM recipes WHERE id = ?', recipeId);
-    if (!recipe) throw new Error('Recipe no longer exists.');
+    let id: string | undefined;
     let hasOptionalShortage = false;
-    if (!allowStockShortage) {
+    await database.withTransactionAsync(async () => {
+      const recipe = await database.getFirstAsync<{ servings: number }>('SELECT servings FROM recipes WHERE id = ?', recipeId);
+      if (!recipe) throw new Error('Recipe no longer exists.');
       const ingredients = await readStockIngredients(database, recipeId);
       const groceries = await readGroceryItems(database);
-      const stock = createGroceryChecker(groceries)(ingredients.get(recipeId) ?? [], servings / recipe.servings);
-      if ('issues' in stock) throw new RecipeStockWarning(stock.issues.map(issue => issue.message));
-      hasOptionalShortage = Boolean(stock.optionalIssues?.length);
-    }
-    const id = await insertPreppedMeal(database, dishName, servings, recipeId, new Date().toISOString());
+      const { availability, balances } = createGroceryPlanner(groceries)(ingredients.get(recipeId) ?? [], servings / recipe.servings);
+      if (!allowStockShortage && 'issues' in availability) {
+        throw new RecipeStockWarning(availability.issues.map(issue => issue.message));
+      }
+      hasOptionalShortage = !allowStockShortage && Boolean(availability.optionalIssues?.length);
+      const now = new Date().toISOString();
+      for (const { item, remaining } of balances) {
+        await database.runAsync('UPDATE grocery_items SET quantity = ?, updated_at = ? WHERE id = ?', remaining, now, item.id);
+      }
+      id = await insertPreppedMeal(database, dishName, servings, recipeId, now);
+    });
+    if (!id) throw new Error('Prepped meal could not be saved.');
     return { id, hasOptionalShortage };
   });
 }
