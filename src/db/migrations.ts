@@ -227,6 +227,18 @@ const migrations = [
   `
     ALTER TABLE recipe_ingredients ADD COLUMN required INTEGER NOT NULL DEFAULT 1 CHECK (required IN (0, 1));
   `,
+  `
+    CREATE TABLE custom_foods (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+      kcal REAL NOT NULL CHECK (kcal >= 0),
+      protein_g REAL NOT NULL CHECK (protein_g >= 0),
+      fiber_g REAL CHECK (fiber_g >= 0),
+      fat_g REAL CHECK (fat_g >= 0),
+      carbs_g REAL CHECK (carbs_g >= 0),
+      created_at TEXT NOT NULL
+    ) STRICT;
+  `,
 ];
 
 export async function migrateDatabase(database: SQLiteDatabase) {

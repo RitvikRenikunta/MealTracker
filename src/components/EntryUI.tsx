@@ -35,10 +35,10 @@ export const entryStyles = StyleSheet.create({
   destructiveText: { color: '#8b2f27' },
 });
 
-export function EntryScreen({ children }: PropsWithChildren) {
+export function EntryScreen({ children, scrollEnabled }: PropsWithChildren<{ scrollEnabled?: boolean }>) {
   return (
     <ScrollView style={entryStyles.screen} contentContainerStyle={entryStyles.content}
-      keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+      keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets scrollEnabled={scrollEnabled}>
       {children}
     </ScrollView>
   );

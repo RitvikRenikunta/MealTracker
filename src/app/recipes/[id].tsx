@@ -107,7 +107,7 @@ export default function RecipeDetail() {
                   )}
                   {ingredient.foodSource && (
                     <Text style={entryStyles.muted}>
-                      USDA FoodData Central · {ingredient.foodSource.food.description}
+                      {ingredient.foodSource.food.dataType === 'Custom' ? 'Custom food' : 'USDA FoodData Central'} · {ingredient.foodSource.food.description}
                       {ingredient.foodSource.food.brand ? ` · ${ingredient.foodSource.food.brand}` : ''}
                     </Text>
                   )}

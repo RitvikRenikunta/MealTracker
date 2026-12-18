@@ -15,7 +15,7 @@ Add **Inventory** alongside Today, Recipes, and History in the Expo Router tab l
 - Users update stock manually as they shop, cook, or eat. Saving an edit replaces the quantity with the total now on hand. Accept zero, whole numbers, decimals, and fractions. Require a nonblank name and, for groceries, a nonblank unit. Reject negative, non-finite, and unparseable quantities. Keep the draft and show a field error when validation fails. Disable duplicate saves while a write is pending.
 - Confirm permanent removal of an inventory entry. Use Inventory for manual stock corrections, including after a meal log is edited or deleted.
 - A prepped meal can be tracked by name alone. An optional saved recipe link lets it supply a serving for Today’s suggestions. Use the linked recipe’s current nutrition for eligibility and the log preview. Let the user replace or clear the link in the stock form. If the recipe is deleted, keep the prepped meal and its quantity in Inventory. [Expo Router for SDK 58](https://docs.expo.dev/versions/v58.0.0/sdk/router/)
-- In the recipe detail, **Create meal** opens a prepped meal form with the recipe name and batch yield filled in. Confirm a positive serving count to add a new linked entry to **Inventory → Prepped Meals**. Log food eaten from Today or History.
+- In the recipe detail, **Create meal** opens a prepped meal form with the recipe name and batch yield filled in. Confirm a positive serving count to add a new linked entry to **Inventory → Prepped Meals** and deduct matching groceries for that serving count in the same transaction. If you override a shortage, any matched stock is still deducted. Log food eaten from Today or History.
 
 ## Offline SQLite storage
 

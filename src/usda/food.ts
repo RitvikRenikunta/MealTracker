@@ -4,7 +4,7 @@ export type BasisUnit = 'g' | 'mL';
 export type FoodIdentity = {
   fdcId: number;
   description: string;
-  dataType: 'Foundation' | 'SR Legacy' | 'Branded';
+  dataType: 'Foundation' | 'SR Legacy' | 'Branded' | 'Custom';
   brand: string | null;
   preparation: string | null;
 };
@@ -39,7 +39,7 @@ function optionalText(value: unknown): value is string | null {
 export function isFoodIdentity(value: unknown): value is FoodIdentity {
   return isRecord(value) && isPositive(value.fdcId) && Number.isSafeInteger(value.fdcId) &&
     typeof value.description === 'string' && !!value.description.trim() &&
-    (value.dataType === 'Foundation' || value.dataType === 'SR Legacy' || value.dataType === 'Branded') &&
+    (value.dataType === 'Foundation' || value.dataType === 'SR Legacy' || value.dataType === 'Branded' || value.dataType === 'Custom') &&
     optionalText(value.brand) && optionalText(value.preparation);
 }
 

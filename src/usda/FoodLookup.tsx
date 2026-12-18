@@ -1,10 +1,13 @@
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Action, EntryScreen, Field, FormError, entryStyles } from '../components/EntryUI';
-import { editableNumber, formatNumber, missingRequiredIngredientNutrients, nutrients, parseQuantity, type NutrientValues } from '../nutrition';
+import { mealSavedFeedback } from '../components/mealFeedback';
+import { editableNumber, formatNumber, missingRequiredIngredientNutrients, nutrients, parseDecimal, parseQuantity, type NutrientValues } from '../nutrition';
+import { saveCustomFood, searchCustomFoods } from '../db/customFoods';
+import { useDatabase } from '../db/databaseContext';
 import { fetchFood, searchFoods } from './catalog';
 import { matchingPortions, measurementKey, resolveFood, type Conversion, type FoodSource } from './conversion';
 import type { FoodDetails, FoodIdentity } from './food';
@@ -51,33 +54,38 @@ export function FoodLookup(props: LookupProps) {
 
 function CatalogLookup({ name, measurement, onApply, onManual }: LookupProps) {
   const database = useSQLiteContext();
+  const userDatabase = useDatabase();
+  const [custom, setCustom] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [customFood, setCustomFood] = useState<FoodDetails | null>(null);
   const [query, setQuery] = useState(name.slice(0, 100));
   const [page, setPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [conversion, setConversion] = useState<Conversion | null>(null);
-  const [search, setSearch] = useState<Result<Awaited<ReturnType<typeof searchFoods>>>>();
+  const [search, setSearch] = useState<Result<{ results: (FoodIdentity | FoodDetails)[]; nextPage: number | null }>>();
   const [detail, setDetail] = useState<Result<FoodDetails>>();
   const term = query.trim().replace(/\s+/g, ' ');
-  const searchKey = JSON.stringify([term, page, attempt]);
+  const searchKey = JSON.stringify([term, page, attempt, custom]);
   const detailKey = JSON.stringify([selectedId, attempt]);
   const currentSearch = search?.key === searchKey ? search : null;
   const currentDetail = detail?.key === detailKey ? detail : null;
-  const food = currentDetail && 'data' in currentDetail ? currentDetail.data : undefined;
+  const food = customFood ?? (currentDetail && 'data' in currentDetail ? currentDetail.data : undefined);
   const resolved = food ? resolveFood(food, measurement, conversion) : null;
   const usableNutrition = resolved && !missingRequiredIngredientNutrients(resolved.values).length ? resolved : null;
 
   useEffect(() => {
-    if (term.length < 2 || selectedId !== null) return;
+    if (adding || (!custom && term.length < 2) || selectedId !== null || customFood) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void searchFoods(database, term, page).then(
+      const request = custom && userDatabase ? searchCustomFoods(userDatabase, term, page) : searchFoods(database, term, page);
+      void request.then(
         data => { if (!controller.signal.aborted) setSearch({ key: searchKey, data }); },
         error => { if (!controller.signal.aborted) setSearch({ key: searchKey, error: errorMessage(error) }); },
       );
     }, 150);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [database, page, searchKey, selectedId, term]);
+  }, [adding, custom, customFood, database, page, searchKey, selectedId, term, userDatabase]);
 
   useEffect(() => {
     if (selectedId === null) return;
@@ -90,15 +98,22 @@ function CatalogLookup({ name, measurement, onApply, onManual }: LookupProps) {
   }, [database, detailKey, selectedId]);
 
   const retry = () => setAttempt(value => value + 1);
+  if (adding && userDatabase) return <CustomFoodForm database={userDatabase} onCancel={() => setAdding(false)}
+    onSaved={foodName => { setAdding(false); setCustom(true); setPage(1); setQuery(foodName); retry(); }} />;
 
   return (
     <>
       <Action label="Enter nutrition manually" tone="secondary" onPress={() => onManual(resolved?.values)} />
-      {selectedId === null ? (
+      {selectedId === null && !customFood ? (
         <>
-          <Field label="Search offline USDA foods" value={query} maxLength={100} autoCorrect={false} returnKeyType="search"
+          {userDatabase && <View style={entryStyles.row}>
+            <Action label="USDA foods" tone={custom ? 'secondary' : 'primary'} onPress={() => { setCustom(false); setPage(1); }} />
+            <Action label="My foods" tone={custom ? 'primary' : 'secondary'} onPress={() => { setCustom(true); setPage(1); }} />
+            <Action label="Add custom food" tone="secondary" onPress={() => setAdding(true)} />
+          </View>}
+          <Field label={custom ? 'Search my foods' : 'Search offline USDA foods'} value={query} maxLength={100} autoCorrect={false} returnKeyType="search"
             onChangeText={value => { setQuery(value); setPage(1); }} />
-          {term.length < 2 ? <Text style={entryStyles.muted}>Enter at least two characters.</Text> :
+          {!custom && term.length < 2 ? <Text style={entryStyles.muted}>Enter at least two characters.</Text> :
             !currentSearch ? <ActivityIndicator accessibilityLabel="Searching USDA foods" /> :
               'error' in currentSearch ? <LookupError message={currentSearch.error} retry={retry} /> : (
                 <>
@@ -109,7 +124,8 @@ function CatalogLookup({ name, measurement, onApply, onManual }: LookupProps) {
                       <Action label="Select food" tone="secondary" onPress={() => {
                         setConversion(null);
                         setDetail(undefined);
-                        setSelectedId(item.fdcId);
+                        if ('nutrients' in item) setCustomFood(item);
+                        else setSelectedId(item.fdcId);
                       }} />
                     </View>
                   ))}
@@ -122,13 +138,14 @@ function CatalogLookup({ name, measurement, onApply, onManual }: LookupProps) {
         </>
       ) : (
         <>
-          <Action label="Back to results" tone="secondary" onPress={() => setSelectedId(null)} />
-          {!currentDetail ? <ActivityIndicator accessibilityLabel="Loading USDA food" /> :
-            'error' in currentDetail ? <LookupError message={currentDetail.error} retry={retry} /> : (
+          <Action label="Back to results" tone="secondary" onPress={() => { setSelectedId(null); setCustomFood(null); }} />
+          {!food ? (currentDetail && 'error' in currentDetail
+            ? <LookupError message={currentDetail.error} retry={retry} />
+            : <ActivityIndicator accessibilityLabel="Loading food" />) : (
               <>
-                <FoodConversion food={currentDetail.data} measurement={measurement} conversion={conversion}
+                <FoodConversion food={food} measurement={measurement} conversion={conversion}
                   onChoose={setConversion} />
-                <Action label="Apply USDA nutrition" disabled={!usableNutrition}
+                <Action label="Apply nutrition" disabled={!usableNutrition}
                   onPress={() => { if (usableNutrition) onApply(usableNutrition.source); }} />
               </>
             )}
@@ -136,6 +153,50 @@ function CatalogLookup({ name, measurement, onApply, onManual }: LookupProps) {
       )}
     </>
   );
+}
+
+function CustomFoodForm({ database, onCancel, onSaved }: {
+  database: Parameters<typeof saveCustomFood>[0]; onCancel: () => void; onSaved: (name: string) => void;
+}) {
+  const [name, setName] = useState('');
+  const [fields, setFields] = useState<Partial<Record<keyof NutrientValues, string>>>({});
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const pending = useRef(false);
+  async function save() {
+    if (pending.current) return;
+    const values = Object.fromEntries(nutrients.map(({ key }) => [key, parseDecimal(fields[key] ?? '')])) as NutrientValues;
+    if (!name.trim() || missingRequiredIngredientNutrients(values).length || nutrients.some(({ key }) => fields[key]?.trim() && values[key] === null)) {
+      setError('Enter a name, calories, and protein. Use zero or a positive number for nutrition values.');
+      return;
+    }
+    pending.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      await saveCustomFood(database, name, values);
+      mealSavedFeedback();
+      onSaved(name.trim());
+    } catch {
+      setError('Couldn’t save this food. Try again.');
+    } finally {
+      pending.current = false;
+      setSaving(false);
+    }
+  }
+
+  return <View style={entryStyles.card}>
+    <Field label="Food name" value={name} onChangeText={setName} editable={!saving} maxLength={100} />
+    <Text style={entryStyles.body}>Enter nutrition per 100 g.</Text>
+    {nutrients.map(({ key, label, unit }) => (
+      <Field key={key} label={`${label} (${unit}, ${key === 'kcal' || key === 'protein_g' ? 'required' : 'optional'})`}
+        value={fields[key] ?? ''} inputMode="decimal" editable={!saving}
+        onChangeText={value => setFields(previous => ({ ...previous, [key]: value }))} />
+    ))}
+    {error && <FormError>{error}</FormError>}
+    <Action label="Save custom food" disabled={saving} onPress={() => void save()} />
+    <Action label="Cancel" tone="secondary" disabled={saving} onPress={onCancel} />
+  </View>;
 }
 
 function LookupError({ message, retry }: { message: string; retry: () => void }) {
@@ -171,7 +232,7 @@ export function FoodConversion({ food, measurement, conversion, onChoose, disabl
   return (
     <View style={entryStyles.card}>
       <FoodTitle food={food} />
-      <Text style={entryStyles.muted}>Source: USDA FoodData Central</Text>
+      <Text style={entryStyles.muted}>{food.dataType === 'Custom' ? 'Custom food' : 'Source: USDA FoodData Central'}</Text>
       {!basis ? <FormError>USDA did not provide a usable measurement basis. Enter nutrition manually.</FormError> : !key ? (
         <FormError>Enter an amount and unit in the recipe editor to calculate nutrition.</FormError>
       ) : (
@@ -181,14 +242,14 @@ export function FoodConversion({ food, measurement, conversion, onChoose, disabl
             {resolved ? ` = ${formatNumber(resolved.source.resolvedAmount)} ${basis.unit}` : ''}
           </Text>
           <Text style={entryStyles.muted}>
-            USDA nutrition reference: {basis.kind === 'labelServing'
+            Nutrition reference: {basis.kind === 'labelServing'
               ? `per label serving (${formatNumber(basis.amount)} ${basis.unit})`
               : `per ${formatNumber(basis.amount)} ${basis.unit}`}
           </Text>
           {!resolved && (
             <Text style={entryStyles.body}>
               {portions.length === 0
-                ? `USDA has no matching portion. Enter the total ${measurementType} for ${amount}.`
+                ? `No matching portion. Enter the total ${measurementType} for ${amount}.`
                 : `Choose a USDA portion that matches your ingredient or enter the total ${measurementType} for ${amount}.`}
             </Text>
           )}

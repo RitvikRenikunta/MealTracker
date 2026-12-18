@@ -150,7 +150,7 @@ async function insertMealLog(
 }
 
 // Called inside the meal log transaction and its database operation queue.
-async function deductPreppedStock(database: SQLiteDatabase, recipeId: string, servings: number, now: string) {
+async function deductPreppedStock(database: SQLiteDatabase, recipeId: string, servings: number, now: string, requireFullPortion: boolean) {
   const stock = await database.getAllAsync<{ id: string; servings_on_hand: number }>(
     `SELECT id, servings_on_hand FROM prepped_meals
      WHERE recipe_id = ? AND servings_on_hand > 0 ORDER BY created_at, id`,
@@ -168,7 +168,7 @@ async function deductPreppedStock(database: SQLiteDatabase, recipeId: string, se
     remaining -= entry.servings_on_hand;
     if (compareNutritionAmounts(servings - remaining, servings) === 0) return;
   }
-  throw new InsufficientPreppedStockError('There aren’t enough prepped servings on hand.');
+  if (requireFullPortion) throw new InsufficientPreppedStockError('There aren’t enough prepped servings on hand.');
 }
 
 export function logMeal(
@@ -195,11 +195,9 @@ export function logMeal(
         await checkCalorieLimit(database, day, nutrition.find(item => item.key === 'kcal')?.total ?? null);
       }
       const now = new Date().toISOString();
-      if (consumePreppedStock) {
-        const servings = portionInServings(snapshot, portion);
-        if (servings === null) throw new Error('A valid serving amount is required.');
-        await deductPreppedStock(database, recipeId, servings, now);
-      }
+      const servings = portionInServings(snapshot, portion);
+      if (servings === null) throw new Error('A valid serving amount is required.');
+      await deductPreppedStock(database, recipeId, servings, now, consumePreppedStock);
       id = await insertMealLog(database, recipeId, day, time, portion, snapshot, now);
     });
     if (id === undefined) throw new Error('Meal could not be logged.');

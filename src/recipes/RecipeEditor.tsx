@@ -23,7 +23,21 @@ export function RecipeEditor({ initial }: { initial?: Recipe }) {
   const [saving, setSaving] = useState(false);
   const submitting = useRef(false);
   const nextKey = useRef(1);
+  const instructionLayouts = useRef(new Map<string, { y: number; height: number }>());
+  const dragStart = useRef(0);
+  const [drag, setDrag] = useState<{ key: string; offset: number } | null>(null);
   const errors = attempted ? validateRecipeDraft(draft).errors : {};
+
+  function moveInstruction(key: string, target: number) {
+    setDraft(previous => {
+      const instructions = [...previous.instructions];
+      const source = instructions.findIndex(step => step.key === key);
+      if (source < 0 || target === source || target < 0 || target >= instructions.length) return previous;
+      const [step] = instructions.splice(source, 1);
+      instructions.splice(target, 0, step);
+      return { ...previous, instructions };
+    });
+  }
 
   function updateField(field: 'name' | 'servings' | 'cookedWeight', value: string) {
     setDraft(previous => ({ ...previous, [field]: value }));
@@ -63,7 +77,7 @@ export function RecipeEditor({ initial }: { initial?: Recipe }) {
   if (!database) return <EntryScreen><StorageStatus status="unavailable" /></EntryScreen>;
 
   return (
-    <EntryScreen>
+    <EntryScreen scrollEnabled={!drag}>
       <View style={entryStyles.card}>
         <Field label="Recipe name" value={draft.name} editable={!saving} error={errors.name}
           onChangeText={value => updateField('name', value)} />
@@ -89,8 +103,46 @@ export function RecipeEditor({ initial }: { initial?: Recipe }) {
 
       <View style={entryStyles.card}>
         <Text accessibilityRole="header" style={entryStyles.heading}>Instructions (optional)</Text>
-        {draft.instructions.map(({ key, body }, index) => (
-          <View key={key} style={styles.instructionRow}>
+        {draft.instructions.map(({ key, body }, index) => {
+          const dragging = drag?.key === key;
+          const canReorder = !saving && draft.instructions.length > 1;
+          function drop(pageY: number) {
+              setDrag(null);
+              const origin = instructionLayouts.current.get(key);
+              if (!origin) return;
+              const center = origin.y + origin.height / 2 + pageY - dragStart.current;
+              let target = index;
+              draft.instructions.forEach((step, position) => {
+                const layout = instructionLayouts.current.get(step.key);
+                if (!layout) return;
+                const midpoint = layout.y + layout.height / 2;
+                if (position < index && center < midpoint) target = Math.min(target, position);
+                if (position > index && center > midpoint) target = Math.max(target, position);
+              });
+              moveInstruction(key, target);
+          }
+          return (
+          <View key={key} onLayout={({ nativeEvent }) => instructionLayouts.current.set(key, nativeEvent.layout)}
+            style={[styles.instructionRow, dragging && { zIndex: 1, opacity: 0.9, transform: [{ translateY: drag.offset }] }]}>
+            <View style={[styles.reorderHandle, !canReorder && entryStyles.disabled]}
+              onStartShouldSetResponder={() => canReorder}
+              onResponderGrant={({ nativeEvent }) => { dragStart.current = nativeEvent.pageY; setDrag({ key, offset: 0 }); }}
+              onResponderMove={({ nativeEvent }) => setDrag({ key, offset: nativeEvent.pageY - dragStart.current })}
+              onResponderRelease={({ nativeEvent }) => drop(nativeEvent.pageY)}
+              onResponderTerminationRequest={() => false} onResponderTerminate={() => setDrag(null)}
+              accessible accessibilityRole="adjustable" accessibilityLabel={`Reorder step ${index + 1}`}
+              accessibilityHint="Drag to reorder or adjust to move one position"
+              accessibilityState={{ disabled: !canReorder }}
+              accessibilityActions={[{ name: 'decrement', label: 'Move up' }, { name: 'increment', label: 'Move down' }]}
+              onAccessibilityAction={({ nativeEvent }) => {
+                if (canReorder) moveInstruction(key, index + (nativeEvent.actionName === 'increment' ? 1 : -1));
+              }}>
+              <View style={styles.grip} accessible={false}>
+                <View style={styles.gripLine} />
+                <View style={styles.gripLine} />
+                <View style={styles.gripLine} />
+              </View>
+            </View>
             <View style={styles.instructionText}>
               <Field label={`Step ${index + 1}`} value={body} multiline editable={!saving}
                 error={errors[`instruction.${key}`]} onChangeText={value => setDraft(previous => ({
@@ -103,7 +155,8 @@ export function RecipeEditor({ initial }: { initial?: Recipe }) {
                 ...previous, instructions: previous.instructions.filter(step => step.key !== key),
               }))} />
           </View>
-        ))}
+          );
+        })}
         <Action label="Add instruction" tone="secondary" disabled={saving} onPress={() => {
           const step = { key: `draft-${nextKey.current++}`, body: '' };
           setDraft(previous => ({ ...previous, instructions: [...previous.instructions, step] }));
@@ -119,6 +172,9 @@ export function RecipeEditor({ initial }: { initial?: Recipe }) {
 
 const styles = StyleSheet.create({
   instructionRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 8 },
+  reorderHandle: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent' },
+  grip: { gap: 4 },
+  gripLine: { width: 16, height: 2, borderRadius: 1, backgroundColor: '#4e6259' },
   instructionText: { flex: 1, minWidth: 144 },
 });
 
@@ -166,7 +222,7 @@ function IngredientEditor({ ingredient, position, saving, errors, update, remove
         <Switch accessibilityLabel="Required ingredient" value={ingredient.required} disabled={saving}
           onValueChange={required => update(previous => ({ ...previous, required }))} />
       </View>
-      <Action label={source ? 'Replace USDA match' : 'Look up ingredient'} tone="secondary"
+      <Action label={source ? 'Replace food match' : 'Look up ingredient'} tone="secondary"
         disabled={saving} onPress={() => setLookupOpen(true)} />
       {lookupOpen && (
         <FoodLookup name={ingredient.name} measurement={ingredient} onClose={() => setLookupOpen(false)}
@@ -183,13 +239,13 @@ function IngredientEditor({ ingredient, position, saving, errors, update, remove
       )}
       {source ? (
         <>
-          <FoodConversion key={source.food.fdcId} food={source.food} measurement={ingredient} conversion={source.conversion}
+              <FoodConversion key={`${source.food.dataType}:${source.food.fdcId}`} food={source.food} measurement={ingredient} conversion={source.conversion}
             disabled={saving} onChoose={conversion => update(previous => ({
               ...previous, foodSource: { ...source, conversion },
             }))} />
           {preparationChanged && (
             <View style={entryStyles.group}>
-              <FormError>Preparation changed. Confirm the USDA food still matches or select a different food.</FormError>
+              <FormError>Preparation changed. Confirm the food still matches or select a different food.</FormError>
               <Action label="Confirm food match" tone="secondary" disabled={saving} onPress={() => update(previous => ({
                 ...previous, foodSource: { ...source, preparation: preparationKey(previous.preparation) },
               }))} />

@@ -35,8 +35,30 @@ const { getSuggestionBudget, rankMealSuggestions } = await import('../src/meals/
 const { parseQuantity } = await import('../src/nutrition.ts');
 const { newIngredient, toRecipeDraft, validateRecipeDraft } = await import('../src/recipes/recipeDraft.ts');
 const { resolveFood } = await import('../src/usda/conversion.ts');
+const { saveCustomFood, searchCustomFoods } = await import('../src/db/customFoods.ts');
 const { searchFoods, fetchFood } = await import('../src/usda/catalog.ts');
 hook.deregister();
+
+test('custom foods persist in SQLite and can supply recipe nutrition', async () => {
+  const native = new DatabaseSync(':memory:');
+  try {
+    const database = useSQLite(native);
+    await migrateDatabase(database);
+    const values = { kcal: 80, protein_g: 0, fiber_g: null, fat_g: null, carbs_g: null };
+    await assert.rejects(saveCustomFood(database, 'Homemade sauce', { ...values, protein_g: null }), /required/);
+    await saveCustomFood(database, 'Homemade sauce', values);
+    const { results: [food] } = await searchCustomFoods(database, 'sauce homemade', 1);
+    const { source } = resolveFood(food, { quantity: '50', unit: 'g', preparation: '' }, null);
+    const recipe = recipeInput('Dinner', 0, 0);
+    Object.assign(recipe.ingredients[0], { quantity: 50, quantity_text: '50', foodSource: source });
+    const recipeId = await saveRecipe(database, recipe);
+    const [item] = (await getRecipe(database, recipeId)).ingredients;
+    assert.equal(item.kcal, 40);
+    assert.equal(item.foodSource.food.dataType, 'Custom');
+  } finally {
+    native.close();
+  }
+});
 
 test('searches and reads both bundled USDA datasets through SQLite', async () => {
   const native = new DatabaseSync(new URL('../assets/usda-foundation-2026-10-legacy-2018-04.db', import.meta.url), { readOnly: true });
@@ -242,7 +264,7 @@ test('upgrades version 7 without replacing meal times already entered', async ()
 
     database.execAsync = execAsync;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 11);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 12);
     assert.equal((await getRecipe(database, recipeId)).ingredients[0].required, true);
     assert.deepEqual(await getMeal(database, recipeMeal), enteredMeal);
     assert.deepEqual(await getMeal(database, ateOut), { ...untimedMeal, time: '13:45' });
@@ -322,7 +344,7 @@ test('upgrades a populated version 3 database atomically and keeps inventory aft
 
     failVersionUpdate = false;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 11);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 12);
     assert.equal((await getRecipe(database, recipeId)).name, 'Chili');
     assert.equal((await getMeal(database, logId)).snapshot.name, 'Chili');
     assert.match((await getMeal(database, logId)).time, /^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -381,7 +403,7 @@ test('backfills legacy workouts from their local log time without changing the w
 
     database.execAsync = execAsync;
     await migrateDatabase(database);
-    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 11);
+    assert.equal((await database.getFirstAsync('PRAGMA user_version')).user_version, 12);
     assert.deepEqual({ ...await getWorkout(database, 'legacy') }, { ...legacy, local_time: '17:45' });
     await assert.rejects(database.runAsync('UPDATE workouts SET local_time = NULL WHERE id = ?', 'legacy'), /NOT NULL/);
     await assert.rejects(database.runAsync("UPDATE workouts SET local_time = '24:00' WHERE id = ?", 'legacy'), /CHECK/);
@@ -784,7 +806,7 @@ test('deducts the confirmed portions from the oldest linked stock, including gra
     assert.equal((await getPreppedMeal(database, newStock)).servings_on_hand, 0.875);
     assert.equal((await getPreppedMeal(database, unrelatedStock)).servings_on_hand, 5);
     await logMeal(database, id, day, { amount: 1, unit: 'serving' });
-    assert.equal((await getPreppedMeal(database, newStock)).servings_on_hand, 0.875);
+    assert.equal(await getPreppedMeal(database, newStock), null);
     assert.equal((await listMealsForDay(database, day)).length, 3);
   } finally {
     native.close();
@@ -934,8 +956,8 @@ test('warns about exceeding the selected date’s calorie limit before deducting
     await saveGoals(database, day, { calorie_cap_kcal: 450, protein_min_g: 30 });
     await saveGoals(database, '2026-12-02', { calorie_cap_kcal: 900 });
     const recipeId = await saveRecipe(database, recipeInput('Chili', 300, 30));
-    const stockId = await savePreppedMeal(database, { name: 'Chili', recipe_id: recipeId, servings_on_hand: 2 });
     await logMeal(database, recipeId, day, { amount: 1.5, unit: 'serving' });
+    const stockId = await savePreppedMeal(database, { name: 'Chili', recipe_id: recipeId, servings_on_hand: 2 });
     const portion = { amount: 0.5, unit: 'serving' };
     await assert.rejects(logMeal(database, recipeId, day, portion, { consumePreppedStock: true }), error => {
       assert.ok(error instanceof CalorieLimitWarning);
@@ -990,7 +1012,7 @@ test('logs and edits ate-out nutrition on the selected dates while preserving in
     await deleteMeal(database, id);
     assert.deepEqual(await listMealDays(database, '2026-12'), [day]);
     assert.equal((await getGroceryItem(database, groceryId)).quantity, 6);
-    assert.equal((await getPreppedMeal(database, stockId)).servings_on_hand, 2);
+    assert.equal((await getPreppedMeal(database, stockId)).servings_on_hand, 1);
   } finally {
     native.close();
   }

@@ -90,6 +90,7 @@ function combineRequirement(group: readonly Requirement[], ingredient: StockIngr
     const previous = requirement.ingredient.foodSource;
     if (source || previous) {
       if (!source || !previous || source.food.fdcId !== previous.food.fdcId ||
+          source.food.dataType !== previous.food.dataType ||
           source.food.fetchedAt !== previous.food.fetchedAt) continue;
       const rate = source.resolvedAmount / ingredient.quantity;
       const equivalentRate = previous.resolvedAmount / requirement.ingredient.quantity * factor;
